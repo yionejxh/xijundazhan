@@ -1,4 +1,7 @@
-import type { GameNode, GameStatus, LevelDefinition, Point, SoundName, Team, Unit } from './types';
+import type {
+  CoreSeed, GameNode, GameStatus, LevelDefinition, Personality, Point, SoundName, Team, Unit,
+} from './types';
+import { pointInTriangle, segmentHitsCore } from './geometry';
 import { tentaclePoint } from './tentacle-path';
 
 export interface Tentacle {
@@ -30,13 +33,25 @@ export interface TentacleHit {
   fraction: number;
 }
 
+/** 三条以上己方菌丝首尾相接围成的闭环，圈内区域会持续抽走敌方能量。 */
+export interface Territory {
+  key: string;
+  nodes: [string, string, string];
+}
+
+const PERSONAS: Personality[] = ['aggressive', 'guardian', 'opportunist', 'vengeful'];
+
 export class Game {
   level: LevelDefinition;
   nodes: GameNode[] = [];
   units: Unit[] = [];
   tentacles: Tentacle[] = [];
+  cores: CoreSeed[] = [];
+  territories: Territory[] = [];
   status: GameStatus = 'menu';
   speed = 1;
+  /** 画布宽高比，由渲染循环写入，用于把归一化坐标换算成屏幕上的真实距离。 */
+  aspect = 1;
   selected: string | null = null;
   elapsed = 0;
   onStatus?: (status: GameStatus) => void;
@@ -44,6 +59,8 @@ export class Game {
 
   private readonly aiTimers = new Map<string, number>();
   private unitId = 0;
+  private territoryTimer = 0;
+  private territoryDrain = 0;
 
   constructor(level: LevelDefinition) {
     this.level = level;
@@ -65,13 +82,27 @@ export class Game {
       shield: seed.shield ?? 0,
       tier: this.tierForStrength(seed.strength),
     }));
+    this.assignPersonalities();
+    this.cores = (this.level.cores ?? []).map(core => ({ ...core }));
     this.units = [];
     this.tentacles = [];
+    this.territories = [];
     this.selected = null;
     this.elapsed = 0;
     this.aiTimers.clear();
     this.unitId = 0;
+    this.territoryTimer = 0;
+    this.territoryDrain = 0;
     this.setStatus('running');
+  }
+
+  // 敌方菌球轮流分配四种性格，保证同一关里不会全是同一种作风。
+  private assignPersonalities(): void {
+    const hostiles = this.nodes.filter(node => node.team !== 'friendly' && node.team !== 'neutral');
+    hostiles.forEach((node, index) => {
+      if (node.personality) return;
+      node.personality = PERSONAS[(index + this.level.nodes.length) % PERSONAS.length];
+    });
   }
 
   showMenu(): void {
@@ -112,9 +143,15 @@ export class Game {
     return this.tentacles.filter(link => link.from === nodeId && this.isActiveLink(link)).length;
   }
 
+  /** 两个菌球之间是否被菌核挡住，挡住就不能直接连线，只能绕路。 */
+  blocksLine(from: Point, to: Point): boolean {
+    return this.cores.some(core => segmentHitsCore(from, to, core, this.aspect));
+  }
+
   private canExtend(source: GameNode, target: GameNode): boolean {
     return source.id !== target.id && source.team !== 'neutral' && source.strength >= 4
-      && this.usedTentacles(source.id) < this.maxTentacles(source);
+      && this.usedTentacles(source.id) < this.maxTentacles(source)
+      && !this.blocksLine(source, target);
   }
 
   private receiveEnergy(node: GameNode, amount: number): void {
@@ -203,10 +240,17 @@ export class Game {
     if (!this.canSend(fromId, toId)) return false;
     const source = this.nodeById(fromId)!;
     const target = this.nodeById(toId)!;
-    return this.launchTentacle(source, target);
+    const launched = this.launchTentacle(source, target);
+    // 只有玩家自己的操作才清空选择；AI 出手绝不能打断玩家正在进行的连线。
+    if (launched) this.selected = null;
+    return launched;
   }
 
   private launchTentacle(source: GameNode, target: GameNode): boolean {
+    if (this.blocksLine(source, target)) {
+      this.onSound?.('blocked');
+      return false;
+    }
     if (!this.canExtend(source, target)) return false;
     const same = this.tentacles.find(link => link.from === source.id && link.to === target.id && this.isActiveLink(link));
     if (same) return true;
@@ -227,7 +271,6 @@ export class Game {
       clashTimer: 0,
       pulse: 0,
     });
-    this.selected = null;
     if (source.team === 'friendly') this.onSound?.('send');
     return true;
   }
@@ -238,6 +281,7 @@ export class Game {
     const target = this.nodeById(toId);
     const source = this.nodeById(tentacle.from);
     if (!target || !source || target.id === source.id || source.team !== tentacle.team) return false;
+    if (this.blocksLine(source, target)) return false;
     if (source.team === target.team) {
       const reverse = this.tentacles.filter(link => link !== tentacle && this.isActiveLink(link) && link.from === toId && link.to === tentacle.from);
       for (const link of reverse) this.retractTentacle(link);
@@ -480,8 +524,78 @@ export class Game {
     this.moveUnits(delta);
     if (this.status !== 'running') return;
 
+    this.updateTerritories(delta);
     this.updateEnemyMinds(delta);
     this.checkOutcome();
+  }
+
+  // 闭合菌丝领地：三条己方菌丝围成闭环后，圈内敌方/中立菌球持续被抽能，能量分给闭环上的菌球。
+  private updateTerritories(delta: number): void {
+    this.territoryTimer += delta;
+    if (this.territoryTimer >= 0.25) {
+      this.territoryTimer = 0;
+      this.refreshTerritories();
+    }
+    if (this.territories.length === 0) return;
+
+    this.territoryDrain += delta;
+    const tick = 0.5;
+    while (this.territoryDrain >= tick) {
+      this.territoryDrain -= tick;
+      for (const territory of this.territories) {
+        const ring = territory.nodes.map(id => this.nodeById(id));
+        if (ring.some(node => !node)) continue;
+        const [a, b, c] = ring as GameNode[];
+        if (a.team !== 'friendly' || b.team !== 'friendly' || c.team !== 'friendly') continue;
+        const inside = this.nodes.filter(node => node.team !== 'friendly'
+          && pointInTriangle(node, a, b, c, this.aspect));
+        if (inside.length === 0) continue;
+        let harvested = 0;
+        for (const node of inside) {
+          const amount = Math.min(node.strength, 1.8 * tick);
+          if (amount <= 0) continue;
+          this.applyPower(node, 'friendly', amount);
+          harvested += amount;
+        }
+        if (harvested <= 0) continue;
+        const share = harvested / 3;
+        for (const node of [a, b, c]) {
+          this.receiveEnergy(node, share);
+          node.pulse = Math.max(node.pulse, 0.45);
+        }
+      }
+    }
+  }
+
+  private refreshTerritories(): void {
+    const friendly = this.nodes.filter(node => node.team === 'friendly');
+    if (friendly.length < 3) {
+      this.territories = [];
+      return;
+    }
+    const edges = new Set(
+      this.tentacles
+        .filter(link => link.state === 'connected' && link.team === 'friendly')
+        .map(link => [link.from, link.to].sort().join('|')),
+    );
+    const linked = (a: string, b: string) => edges.has([a, b].sort().join('|'));
+    const found: Territory[] = [];
+    for (let i = 0; i < friendly.length; i += 1) {
+      for (let j = i + 1; j < friendly.length; j += 1) {
+        for (let k = j + 1; k < friendly.length; k += 1) {
+          const ids: [string, string, string] = [friendly[i].id, friendly[j].id, friendly[k].id];
+          if (!linked(ids[0], ids[1]) || !linked(ids[1], ids[2]) || !linked(ids[0], ids[2])) continue;
+          found.push({ key: [...ids].sort().join('|'), nodes: ids });
+        }
+      }
+    }
+    // 网状的闭合结构会有很多重叠三角形，只保留面积最大的几个，避免抽能叠加过猛。
+    const area = (territory: Territory) => {
+      const [a, b, c] = territory.nodes.map(id => this.nodeById(id)) as GameNode[];
+      return Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+    };
+    found.sort((first, second) => area(second) - area(first));
+    this.territories = found.slice(0, 4);
   }
 
   private moveUnits(delta: number): void {
@@ -648,7 +762,12 @@ export class Game {
         this.aiTimers.set(source.id, timer);
         continue;
       }
-      const cadence = this.level.mechanic === 'aggressive' ? 0.72 : 1.08;
+      const cadenceBase = this.level.mechanic === 'aggressive' ? 0.72 : 1.08;
+      // 性格决定出手频率：激进更急，保守更慢，投机与记仇居中。
+      const pace = source.personality === 'aggressive' ? 0.82
+        : source.personality === 'guardian' ? 1.28
+          : source.personality === 'vengeful' ? 0.94 : 1;
+      const cadence = cadenceBase * pace;
       this.aiTimers.set(source.id, cadence + (seed % 5) * 0.11);
       this.thinkEnemy(source);
     }
@@ -660,17 +779,30 @@ export class Game {
 
   private thinkEnemy(source: GameNode): void {
     const team = source.team;
+    const persona: Personality = source.personality ?? 'opportunist';
     const outgoing = this.tentacles.filter(link => link.from === source.id && link.team === team && this.isActiveLink(link));
     const incoming = this.tentacles.filter(link => link.to === source.id && link.team !== team && this.isActiveLink(link));
     const threat = incoming.reduce((sum, link) => sum + 1 + (this.nodeById(link.from)?.strength ?? 0) * 0.04, 0);
-    const reserve = 5 + Math.min(18, threat * 2.2);
+    // 保守型留更多底牌，激进型几乎不留。
+    const reserveScale = persona === 'aggressive' ? 0.62 : persona === 'guardian' ? 1.45 : 1;
+    const reserve = (5 + Math.min(18, threat * 2.2)) * reserveScale;
+
+    // 记仇型会盯住正在进攻自己的菌球；其他性格不记。
+    if (persona === 'vengeful' && incoming.length > 0) {
+      const attacker = incoming
+        .map(link => this.nodeById(link.from))
+        .filter((node): node is GameNode => Boolean(node))
+        .sort((a, b) => b.strength - a.strength)[0];
+      if (attacker) source.grudge = attacker.id;
+    }
 
     // 对撞明显处于劣势时主动切断撤退，保存菌核而不是站桩送光能量。
     const clash = outgoing.find(link => link.state === 'clashing');
     if (clash) {
       const opponent = this.tentacles.find(link => link.id === clash.clashWith);
       const opponentSource = opponent && this.nodeById(opponent.from);
-      if (opponentSource && source.strength < 45 && source.strength + 8 < opponentSource.strength * 0.55) {
+      const nerve = persona === 'aggressive' ? 0.42 : persona === 'guardian' ? 0.78 : 0.55;
+      if (opponentSource && source.strength < 45 && source.strength + 8 < opponentSource.strength * nerve) {
         this.cutTentacle(clash.id, 0.65, 'ai');
         return;
       }
@@ -684,7 +816,7 @@ export class Game {
     }
 
     const scoredTargets = this.nodes
-      .filter(target => target.id !== source.id && target.team !== team)
+      .filter(target => target.id !== source.id && target.team !== team && !this.blocksLine(source, target))
       .map(target => {
         const distance = Math.hypot(target.x - source.x, target.y - source.y);
         const cost = Math.max(2, Math.ceil(Math.hypot((target.x - source.x) * 0.75, target.y - source.y) * 24));
@@ -694,6 +826,19 @@ export class Game {
           + support * 7 + (target.core ? 6 : 0);
         if (incoming.some(link => link.from === target.id)) score += 16;
         if (outgoing.some(link => link.to === target.id)) score -= 30;
+        if (persona === 'aggressive') {
+          score += target.team === 'friendly' ? 15 : 0;
+          if (target.strength < source.strength * 0.75) score += 9;
+        } else if (persona === 'guardian') {
+          score -= target.team === 'friendly' ? 7 : 0;
+          score += support * 4;
+        } else if (persona === 'opportunist') {
+          if (target.strength < 20) score += 13;
+          if (target.shield > 0) score -= 9;
+          if (support === 0) score += 6;
+        } else if (target.id === source.grudge) {
+          score += 28;
+        }
         return { target, cost, score, support };
       })
       .sort((a, b) => b.score - a.score);

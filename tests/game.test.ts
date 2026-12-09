@@ -8,6 +8,13 @@ describe('菌群防线', () => {
     expect(() => validateLevels(levels)).not.toThrow();
   });
 
+  it('中后期关卡带有菌核地形，且早期关卡保持干净', () => {
+    const withCores = levels.filter(level => (level.cores ?? []).length > 0);
+    expect(withCores.length).toBeGreaterThan(30);
+    expect((levels[0].cores ?? []).length).toBe(0);
+    expect((levels[5].cores ?? []).length).toBeGreaterThan(0);
+  });
+
   it('选择相邻节点可以伸出触手', () => {
     const game = new Game(levels[0]);
     const from = game.nodes.find(node => node.team === 'friendly')!;

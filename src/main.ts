@@ -172,6 +172,8 @@ let last = performance.now();
 function frame(now: number): void {
   const delta = Math.min(Math.max((now - last) / 1000, 0), 0.08);
   last = now;
+  // 归一化坐标要换算成屏幕真实距离（菌核阻挡、领地判定都依赖它）。
+  game.aspect = renderer.width / Math.max(1, renderer.height);
   if (game.status === 'running') game.update(delta);
   renderer.render(game);
   updateHud();
@@ -203,5 +205,7 @@ if (boundUser) {
 
 // 开发调试句柄：仅 dev 模式暴露，便于自动化测试读取战况。
 if (import.meta.env.DEV) {
-  (window as unknown as { __game: Game }).__game = game;
+  const debug = window as unknown as { __game: Game; __levels: typeof levels };
+  debug.__game = game;
+  debug.__levels = levels;
 }

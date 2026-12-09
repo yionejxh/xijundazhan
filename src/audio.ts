@@ -25,41 +25,42 @@ const TENSE_SECTION = 3;
 
 // 六段轻快配乐：马林巴式短拨奏 + 木鱼低音 + 沙锤，全部是短音，
 // 不留任何拖长的持续音（长音会显得阴森），靠密度和音区变化表现战况。
+// stepMs 122-162 ≈ 92-118 BPM，比之前慢一档，留出呼吸感。
 const SECTIONS: MusicSection[] = [
   {
-    name: '晨间培养皿', stepMs: 122, root: 261.63, scale: MAJOR,
+    name: '晨间培养皿', stepMs: 152, root: 261.63, scale: MAJOR,
     chords: [[0, 2, 4], [4, 6, 1], [5, 0, 2], [3, 5, 0]],
-    melody: [0, 2, 4, 2, 4, 2, 0, 2, 0, 2, 4, 5, 4, 2, 1, -1],
+    melody: [0, 2, -1, 4, 2, -1, 4, 2, 0, -1, 2, 4, -1, 2, 1, -1],
     lead: 'triangle', brightness: 0.8,
   },
   {
-    name: '孢子快递', stepMs: 112, root: 349.23, scale: MAJOR_PENTA,
+    name: '孢子快递', stepMs: 140, root: 349.23, scale: MAJOR_PENTA,
     chords: [[0, 2, 4], [3, 5, 0], [4, 6, 1], [0, 2, 4]],
-    melody: [0, 4, 2, 4, 0, 4, 5, 4, 2, 4, 2, 0, 4, 2, 0, -1],
+    melody: [0, -1, 4, 2, -1, 4, 5, -1, 2, 4, -1, 0, 4, -1, 2, -1],
     lead: 'triangle', brightness: 0.95,
   },
   {
-    name: '气泡实验室', stepMs: 132, root: 392, scale: MAJOR,
+    name: '气泡实验室', stepMs: 162, root: 392, scale: MAJOR,
     chords: [[0, 2, 4], [5, 0, 2], [3, 5, 0], [4, 6, 1]],
-    melody: [0, 2, 4, 5, 4, 2, 0, 2, 5, 4, 2, 4, 2, 0, -1, -1],
+    melody: [0, 2, -1, 4, 5, 4, -1, 2, 0, -1, 4, 2, -1, 0, -1, -1],
     lead: 'sine', brightness: 0.7,
   },
   {
-    name: '冲锋菌线', stepMs: 104, root: 293.66, scale: MIXOLYDIAN,
+    name: '冲锋菌线', stepMs: 128, root: 293.66, scale: MIXOLYDIAN,
     chords: [[0, 2, 4], [4, 6, 1], [0, 2, 4], [3, 5, 0]],
-    melody: [0, 2, 4, 6, 4, 2, 0, 2, 0, 4, 2, 6, 4, 2, 4, -1],
+    melody: [0, 2, -1, 4, 6, -1, 4, 2, 0, -1, 4, 2, 6, -1, 4, -1],
     lead: 'triangle', brightness: 1,
   },
   {
-    name: '共生花园', stepMs: 126, root: 220, scale: LYDIAN,
+    name: '共生花园', stepMs: 155, root: 220, scale: LYDIAN,
     chords: [[0, 2, 4], [4, 6, 1], [3, 5, 0], [5, 0, 2]],
-    melody: [0, 4, 5, 4, 2, 0, 2, 4, 0, 4, 5, 7, 4, 2, 0, -1],
+    melody: [0, -1, 4, 5, 4, -1, 2, 0, 2, 4, -1, 5, 4, -1, 0, -1],
     lead: 'sine', brightness: 0.85,
   },
   {
-    name: '微光巡航', stepMs: 118, root: 329.63, scale: MAJOR,
+    name: '微光巡航', stepMs: 146, root: 329.63, scale: MAJOR,
     chords: [[0, 2, 4], [3, 5, 0], [0, 2, 4], [4, 6, 1]],
-    melody: [0, 2, 5, 4, 2, 0, 4, 2, 0, 2, 4, 7, 5, 4, 2, -1],
+    melody: [0, 2, -1, 5, 4, -1, 2, 0, 4, -1, 2, 4, 7, -1, 2, -1],
     lead: 'triangle', brightness: 0.9,
   },
 ];
@@ -163,6 +164,10 @@ export class AudioManager {
     } else if (name === 'clash') {
       this.tone(148, 0.19, 0.04, 'triangle', 92);
       this.tone(151, 0.22, 0.02, 'sawtooth', -38, 0.02);
+    } else if (name === 'blocked') {
+      // 菌核挡住菌丝：一记闷响，不刺耳但能立刻听出来。
+      this.tone(96, 0.16, 0.038, 'square', -46);
+      this.tone(196, 0.07, 0.014, 'triangle', -70, 0.01);
     } else if (name === 'extend') this.tone(560 + (now % 90), 0.055, 0.012, 'sine', 115);
     else if (name === 'send') this.tone(390, 0.075, 0.024, 'triangle', -95);
     else if (name === 'select') this.tone(710, 0.055, 0.018, 'sine', 65);

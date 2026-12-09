@@ -1,5 +1,5 @@
 import type { Game } from './game';
-import type { Point } from './types';
+import type { GameNode, Point } from './types';
 import type { Renderer } from './renderer';
 
 type Gesture = 'connect' | 'cut';
@@ -13,10 +13,10 @@ export class Input {
   private lastInside: Point | null = null;
   // 连线时最后掠过的目标菌球：松手滑出画布也能连上。
   private hoverTargetId: string | null = null;
-
-  private static readonly GRAB_RADIUS = 0.075;
-  private static readonly DROP_RADIUS = 0.07;
   onEscape?: () => void;
+
+  // 命中判定在像素空间做，避免宽高比把判定区拉成椭圆。
+  private static readonly PICK_PADDING = 14;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -38,6 +38,34 @@ export class Input {
     this.finishGesture(this.activePointer ?? -1);
   }
 
+  private cellAt(point: Point): GameNode | undefined {
+    const width = this.renderer.width;
+    const height = this.renderer.height;
+    if (width <= 1 || height <= 1) return this.game.nodeAt(point.x, point.y);
+    const reach = Math.min(width, height) * 0.07 + Input.PICK_PADDING;
+    let best: GameNode | undefined;
+    let bestDistance = Infinity;
+    for (const node of this.game.nodes) {
+      const distance = Math.hypot((node.x - point.x) * width, (node.y - point.y) * height);
+      if (distance > reach || distance >= bestDistance) continue;
+      best = node;
+      bestDistance = distance;
+    }
+    return best;
+  }
+
+  private beginGesture(event: PointerEvent, point: Point, gesture: Gesture): void {
+    this.activePointer = event.pointerId;
+    this.gesture = gesture;
+    this.lastPoint = point;
+    this.lastInside = point;
+    this.renderer.gestureMode = gesture;
+    this.renderer.gestureStart = point;
+    this.renderer.gesturePath = gesture === 'cut' ? this.cutPath : [];
+    this.renderer.dragPoint = point;
+    this.canvas.setPointerCapture(event.pointerId);
+  }
+
   private onPointerDown = (event: PointerEvent): void => {
     event.preventDefault();
     if (!event.isPrimary) return;
@@ -47,25 +75,39 @@ export class Input {
     if (this.game.status !== 'running') return;
 
     const point = this.renderer.clientToBoard(event.clientX, event.clientY);
-    const node = this.game.nodeAt(point.x, point.y, Input.GRAB_RADIUS);
-    if (node?.team === 'friendly') {
-      this.gesture = 'connect';
+    const node = this.cellAt(point);
+    const from = this.game.selected;
+
+    if (node && node.team === 'friendly') {
+      // 已有选择时点另一个己方菌球：能连就直接连，连不上就切换选择。
+      if (from && from !== node.id && this.game.connect(from, node.id)) {
+        this.finishGesture(event.pointerId);
+        return;
+      }
+      this.cutPath = [];
       this.game.startSelection(node.id);
-    } else {
-      this.gesture = 'cut';
-      this.game.selected = null;
-      // 先记录完整划线轨迹，松手时才真正切割。
-      this.cutPath = [point];
+      this.beginGesture(event, point, 'connect');
+      return;
     }
 
-    this.activePointer = event.pointerId;
-    this.lastPoint = point;
-    this.lastInside = point;
-    this.renderer.gestureMode = this.gesture;
-    this.renderer.gestureStart = point;
-    this.renderer.gesturePath = this.gesture === 'cut' ? this.cutPath : [];
-    this.renderer.dragPoint = point;
-    this.canvas.setPointerCapture(event.pointerId);
+    if (node && from) {
+      // 点敌方/中立菌球：被菌核挡住时给出反馈并保留选择，不当成切割起手。
+      const source = this.game.nodeById(from);
+      if (source && this.game.blocksLine(source, node)) {
+        this.game.onSound?.('blocked');
+        this.finishGesture(event.pointerId);
+        return;
+      }
+      if (this.game.connect(from, node.id)) {
+        this.finishGesture(event.pointerId);
+        return;
+      }
+    }
+
+    // 空白处或连接失败：进入切割，松手时才真正切开。
+    this.cutPath = [point];
+    this.game.selected = null;
+    this.beginGesture(event, point, 'cut');
   };
 
   private onPointerMove = (event: PointerEvent): void => {
@@ -73,12 +115,14 @@ export class Input {
     event.preventDefault();
     const point = this.renderer.clientToBoard(event.clientX, event.clientY);
     if (this.isInsideBoard(point)) this.lastInside = point;
-    if (this.gesture === 'cut' && this.lastPoint && this.isInsideBoard(point)
-      && Math.hypot(point.x - this.lastPoint.x, point.y - this.lastPoint.y) > 0.003) {
-      this.cutPath.push(point);
+    if (this.gesture === 'cut') {
+      if (this.lastPoint && this.isInsideBoard(point)
+        && Math.hypot(point.x - this.lastPoint.x, point.y - this.lastPoint.y) > 0.003) {
+        this.cutPath.push(point);
+      }
     } else if (this.gesture === 'connect') {
       // 只记住掠过的菌球，移开指针时不清空，供画布外松手时兜底。
-      const hit = this.game.nodeAt(point.x, point.y, Input.DROP_RADIUS);
+      const hit = this.cellAt(point);
       if (hit && hit.id !== this.game.selected) this.hoverTargetId = hit.id;
     }
     this.lastPoint = point;
@@ -92,11 +136,13 @@ export class Input {
     // 松手时指针滑出画布，就回退到最后一个有效位置，避免整次操作白做。
     const point = this.isInsideBoard(raw) ? raw : this.lastInside ?? raw;
     if (this.gesture === 'connect') {
-      const connected = this.game.releaseAt(point.x, point.y, Input.DROP_RADIUS);
-      // 甩出画布松手：以拖拽过程中最后掠过的菌球为准。
-      if (!connected && !this.isInsideBoard(raw) && this.hoverTargetId && this.game.selected) {
-        this.game.connect(this.game.selected, this.hoverTargetId);
-        this.game.selected = null;
+      const target = this.cellAt(point);
+      const from = this.game.selected;
+      if (target && from && target.id !== from) {
+        this.game.connect(from, target.id);
+      } else if (!this.isInsideBoard(raw) && this.hoverTargetId && from) {
+        // 甩出画布松手：以拖拽过程中最后掠过的菌球为准。
+        this.game.connect(from, this.hoverTargetId);
       }
     } else if (this.gesture === 'cut') {
       if (this.cutPath.length === 0) this.cutPath.push(point);

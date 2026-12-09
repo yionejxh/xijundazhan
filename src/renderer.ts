@@ -2,6 +2,13 @@ import type { Game } from './game';
 import type { GameNode, Point, Team } from './types';
 import { tentaclePoint } from './tentacle-path';
 
+const PERSONA_TAG: Record<string, string> = {
+  aggressive: '攻', guardian: '守', opportunist: '机', vengeful: '仇',
+};
+const PERSONA_COLOR: Record<string, string> = {
+  aggressive: '#ff8a5c', guardian: '#7fc4ff', opportunist: '#ffd76a', vengeful: '#ff7fb0',
+};
+
 const COLORS: Record<Team, { core: string; light: string; dark: string; glow: string }> = {
   friendly: { core: '#73ef6b', light: '#d1ff8e', dark: '#138744', glow: '#63ff7460' },
   enemy: { core: '#ef4659', light: '#ffb8a8', dark: '#811d42', glow: '#ff365a70' },
@@ -48,16 +55,102 @@ export class Renderer {
     return { x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height };
   }
 
+  get width(): number {
+    return this.cssWidth;
+  }
+
+  get height(): number {
+    return this.cssHeight;
+  }
+
   render(game: Game): void {
     const ctx = this.context;
     const ratio = this.canvas.width / this.cssWidth;
     const time = game.elapsed;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.drawBackground(time);
+    this.drawTerritories(game, time);
+    this.drawCores(game, time);
     for (const tentacle of game.tentacles) this.drawTentacle(game, tentacle, time);
     if (this.gestureMode && this.dragPoint) this.drawDragLine(game, time);
     for (const unit of game.units) this.drawUnit(unit, game);
     for (const node of game.nodes) this.drawCell(node, game, time);
+  }
+
+  // 闭合菌丝领地：三条己方菌丝围出的区域，持续抽走圈内敌对菌球的能量。
+  private drawTerritories(game: Game, time: number): void {
+    if (game.territories.length === 0) return;
+    const ctx = this.context;
+    for (const territory of game.territories) {
+      const ring = territory.nodes.map(id => game.nodeById(id));
+      if (ring.some(node => !node)) continue;
+      const [a, b, c] = ring as GameNode[];
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(a.x * this.cssWidth, a.y * this.cssHeight);
+      ctx.lineTo(b.x * this.cssWidth, b.y * this.cssHeight);
+      ctx.lineTo(c.x * this.cssWidth, c.y * this.cssHeight);
+      ctx.closePath();
+      const pulse = 0.075 + Math.sin(time * 1.7 + a.x * 9) * 0.022;
+      ctx.fillStyle = `rgba(115, 239, 107, ${pulse.toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(168, 255, 170, 0.26)';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([7, 7]);
+      ctx.lineDashOffset = -time * 12;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 菌核：菌丝无法穿透的地形，画成带抑制环的不规则块。
+  private drawCores(game: Game, time: number): void {
+    if (game.cores.length === 0) return;
+    const ctx = this.context;
+    for (const core of game.cores) {
+      const x = core.x * this.cssWidth;
+      const y = core.y * this.cssHeight;
+      const radius = core.radius * Math.min(this.cssWidth, this.cssHeight);
+      ctx.save();
+      const halo = ctx.createRadialGradient(x, y, radius * 0.5, x, y, radius * 1.9);
+      halo.addColorStop(0, 'rgba(14, 32, 40, 0.72)');
+      halo.addColorStop(0.62, 'rgba(20, 48, 58, 0.28)');
+      halo.addColorStop(1, 'rgba(20, 48, 58, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      const sides = 10;
+      for (let index = 0; index < sides; index += 1) {
+        const angle = (index / sides) * Math.PI * 2;
+        const wobble = 1 + Math.sin(index * 2.7 + core.x * 31 + time * 0.28) * 0.08;
+        const px = x + Math.cos(angle) * radius * wobble;
+        const py = y + Math.sin(angle) * radius * wobble;
+        if (index === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      const body = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.36, radius * 0.12, x, y, radius * 1.05);
+      body.addColorStop(0, '#4c626a');
+      body.addColorStop(0.55, '#273940');
+      body.addColorStop(1, '#0f1c23');
+      ctx.fillStyle = body;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
+      ctx.shadowBlur = radius * 0.5;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(150, 186, 190, 0.4)';
+      ctx.lineWidth = Math.max(1, radius * 0.07);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 0.46, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(164, 200, 204, 0.22)';
+      ctx.lineWidth = Math.max(1, radius * 0.05);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private drawBackground(time: number): void {
@@ -477,6 +570,28 @@ export class Renderer {
       ctx.stroke();
     }
     ctx.restore();
+
+    // 敌方人格标签：攻/守/机/仇，让玩家一眼看出这个菌球的作风。
+    if (node.personality && node.team !== 'friendly' && node.team !== 'neutral') {
+      const badgeRadius = Math.max(8, radius * 0.32);
+      const badgeX = x + radius * 0.98;
+      const badgeY = y - radius * 0.98;
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.arc(badgeX, badgeY, badgeRadius, 0, Math.PI * 2);
+      ctx.fillStyle = PERSONA_COLOR[node.personality] ?? '#ffd76a';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(6, 14, 19, 0.72)';
+      ctx.lineWidth = Math.max(1, badgeRadius * 0.16);
+      ctx.stroke();
+      ctx.fillStyle = '#0a1512';
+      ctx.font = `700 ${Math.max(9, badgeRadius * 1.12)}px "Microsoft YaHei", Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(PERSONA_TAG[node.personality] ?? '?', badgeX, badgeY + badgeRadius * 0.06);
+      ctx.restore();
+    }
 
     if (selected) {
       ctx.shadowBlur = 0;

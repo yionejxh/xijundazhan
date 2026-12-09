@@ -1,4 +1,5 @@
-import type { LevelDefinition, NodeSeed, Team } from './types';
+import type { CoreSeed, LevelDefinition, NodeSeed, Team } from './types';
+import { segmentHitsCore } from './geometry';
 import { campaignChapters } from './campaign';
 
 type Cell = [x: number, y: number, team: Team, strength: number, shield?: number, core?: boolean];
@@ -12,7 +13,7 @@ function metadata(id: number) {
   return { chapter: campaignChapters[chapterIndex], process: Math.floor(local / stagesPerProcess) + 1 };
 }
 
-function stage(id: number, name: string, cells: Cell[], description: string): LevelDefinition {
+function stage(id: number, name: string, cells: Cell[], description: string, cores: CoreSeed[] = []): LevelDefinition {
   const meta = metadata(id);
   const nodes: NodeSeed[] = cells.map(([x, y, team, strength, shield, core], index) => ({
     id: `c${index}`,
@@ -33,7 +34,41 @@ function stage(id: number, name: string, cells: Cell[], description: string): Le
     mechanic: meta.chapter.rule,
     description,
     nodes,
+    cores,
   };
+}
+
+function core(x: number, y: number, radius = 0.055): CoreSeed {
+  return { id: `k${x.toFixed(2)}-${y.toFixed(2)}`, x, y, radius };
+}
+
+// 关卡设计期检查：菌核不能压住菌球，也不能把某个阵营彻底封死。
+function coreSafe(nodes: NodeSeed[], cores: CoreSeed[]): boolean {
+  if (cores.length === 0) return true;
+  for (const item of cores) {
+    for (const node of nodes) {
+      if (Math.hypot(node.x - item.x, node.y - item.y) < item.radius + 0.07) return false;
+    }
+  }
+  const blocked = (a: NodeSeed, b: NodeSeed) => cores.some(item => segmentHitsCore(a, b, item, 1));
+  const reach = (team: Team) => {
+    const starts = nodes.filter(node => node.team === team);
+    const seen = new Set(starts.map(node => node.id));
+    const queue = [...starts];
+    while (queue.length > 0) {
+      const current = queue.pop()!;
+      for (const next of nodes) {
+        if (seen.has(next.id) || blocked(current, next)) continue;
+        seen.add(next.id);
+        queue.push(next);
+      }
+    }
+    return seen;
+  };
+  const friendlySeen = reach('friendly');
+  return nodes
+    .filter(node => node.team !== 'friendly' && node.team !== 'neutral')
+    .every(node => friendlySeen.has(node.id));
 }
 
 export const levels: LevelDefinition[] = [
@@ -54,13 +89,13 @@ export const levels: LevelDefinition[] = [
   ], '拖动已有菌丝可以切断并改道，把输送力量送往新的目标。'),
   stage(6, '侧翼菌落', [
     [0.13, 0.72, 'friendly', 32], [0.43, 0.25, 'neutral', 18], [0.62, 0.72, 'enemy', 25], [0.85, 0.28, 'enemy', 30],
-  ], '菌球之间可以直接拉出菌丝，不受固定路径限制。'),
+  ], '菌核会挡住菌丝，只能绕路。先占下侧菌球，再中转过去。', [core(0.375, 0.72)]),
   stage(7, '快速扩散', [
     [0.15, 0.5, 'friendly', 38], [0.42, 0.3, 'neutral', 20], [0.56, 0.72, 'enemy', 24], [0.84, 0.4, 'enemy', 30],
-  ], '先占领中立菌球，让更多细胞加入输送。'),
+  ], '直线被菌核封住，先占领中立菌球做跳板。', [core(0.35, 0.5)]),
   stage(8, '紫色菌群', [
     [0.15, 0.28, 'friendly', 35], [0.15, 0.73, 'friendly', 22], [0.53, 0.5, 'violet', 29], [0.85, 0.28, 'enemy', 25], [0.85, 0.73, 'enemy', 22],
-  ], '紫色与红色菌群会互相扩散，也会向你发起进攻。'),
+  ], '紫色与红色菌群会互相扩散，也会向你发起进攻。上下两条直线都被菌核封住，只能走中路。', [core(0.5, 0.28), core(0.5, 0.73)]),
   stage(9, '交叉感染', [
     [0.16, 0.5, 'friendly', 37], [0.4, 0.22, 'neutral', 16], [0.42, 0.78, 'enemy', 24], [0.7, 0.3, 'violet', 22], [0.84, 0.72, 'enemy', 28],
   ], '观察对手的菌丝方向，及时从中途切开并重新分配。'),
@@ -162,7 +197,25 @@ function generatedStage(id: number, chapterIndex: number, processIndex: number, 
   const processName = chapter.processes[processIndex];
   const title = `${processOpeners[processIndex]} · ${processName} ${String(mission).padStart(2, '0')}`;
   const description = `${chapter.ruleDescription} 本进程第 ${mission} 关：先建立安全补给线，再抢占侧翼，避免多线输送被对手截断。`;
-  return stage(id, title, cells, description);
+  const level = stage(id, title, cells, description);
+  // 中后期战役加入菌核地形，位置按种子固定，重玩时布局一致。
+  if (chapterIndex >= 2) {
+    const candidates = [
+      { x: 0.5, y: 0.5 }, { x: 0.37, y: 0.5 }, { x: 0.63, y: 0.5 },
+      { x: 0.5, y: 0.22 }, { x: 0.5, y: 0.78 }, { x: 0.66, y: 0.32 },
+    ];
+    const count = chapterIndex >= 5 ? 2 : 1;
+    const trial: CoreSeed[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const spot = candidates[Math.floor(random() * candidates.length)];
+      const radius = 0.048 + random() * 0.014;
+      if (trial.some(item => Math.hypot(item.x - spot.x, item.y - spot.y) < 0.2)) continue;
+      const next = [...trial, { id: `k${i}`, x: spot.x, y: spot.y, radius }];
+      if (coreSafe(level.nodes, next)) trial.push(next[next.length - 1]);
+    }
+    level.cores = trial;
+  }
+  return level;
 }
 
 let nextId = 21;
@@ -184,5 +237,17 @@ export function validateLevels(data: LevelDefinition[]): void {
     if (nodeIds.size !== current.nodes.length) throw new Error(`${current.id}：节点编号重复`);
     if (!current.nodes.some(item => item.team === 'friendly')) throw new Error(`${current.id}：缺少玩家菌球`);
     if (!current.nodes.some(item => item.team !== 'friendly' && item.team !== 'neutral')) throw new Error(`${current.id}：缺少敌对菌球`);
+    const cores = current.cores ?? [];
+    for (const item of cores) {
+      if (item.x < 0 || item.x > 1 || item.y < 0 || item.y > 1) throw new Error(`${current.id}：菌核越界`);
+      for (const node of current.nodes) {
+        if (Math.hypot(node.x - item.x, node.y - item.y) < item.radius + 0.07) {
+          throw new Error(`${current.id}：菌核压住了菌球 ${node.id}`);
+        }
+      }
+    }
+    if (cores.length > 0 && !coreSafe(current.nodes, cores)) {
+      throw new Error(`${current.id}：菌核把敌对菌球彻底封死，关卡无法通关`);
+    }
   }
 }
