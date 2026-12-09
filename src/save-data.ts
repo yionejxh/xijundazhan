@@ -1,3 +1,5 @@
+import { normalizeTheme, type ThemeId } from './theme';
+
 export interface Settings {
   sound: boolean;
   music: boolean;
@@ -8,6 +10,10 @@ export interface SaveData {
   completed: number[];
   lastPlayed: number;
   settings: Settings;
+  /** 画面与配乐风格，默认雪天。 */
+  theme: ThemeId;
+  /** 已经看过哪些教程，避免每次进关都重复弹。 */
+  tutorialSeen: string[];
 }
 
 export const DEFAULT_SAVE: SaveData = {
@@ -15,6 +21,8 @@ export const DEFAULT_SAVE: SaveData = {
   completed: [],
   lastPlayed: 0,
   settings: { sound: true, music: true },
+  theme: 'snow',
+  tutorialSeen: [],
 };
 
 // 统一校验来自 localStorage / 服务器 / 存档码的数据，避免脏数据进入游戏。
@@ -24,10 +32,15 @@ export function normalizeSave(parsed: unknown): SaveData {
   const savedCompleted = Array.isArray(source.completed)
     ? source.completed.filter(value => Number.isInteger(value) && value >= 0)
     : Array.from({ length: unlocked }, (_, index) => index);
+  const tutorialSeen = Array.isArray(source.tutorialSeen)
+    ? [...new Set(source.tutorialSeen.filter(value => typeof value === 'string' && value.length <= 32))].slice(0, 40)
+    : [];
   return {
     unlocked,
     completed: [...new Set(savedCompleted)],
     lastPlayed: Number.isInteger(source.lastPlayed) ? Math.max(0, source.lastPlayed ?? 0) : Math.max(0, unlocked - 1),
     settings: { ...DEFAULT_SAVE.settings, ...(source.settings ?? {}) },
+    theme: normalizeTheme(source.theme),
+    tutorialSeen,
   };
 }

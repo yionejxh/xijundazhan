@@ -19,6 +19,10 @@ function sanitizeSave(input) {
     : [];
   const lastPlayed = clampInt(source.lastPlayed, 0, 0, 100000);
   const settings = source.settings && typeof source.settings === 'object' ? source.settings : {};
+  const theme = source.theme === 'classic' ? 'classic' : 'snow';
+  const tutorialSeen = Array.isArray(source.tutorialSeen)
+    ? [...new Set(source.tutorialSeen.filter(value => typeof value === 'string' && value.length <= 32))].slice(0, 40)
+    : [];
   return {
     unlocked,
     completed,
@@ -27,6 +31,8 @@ function sanitizeSave(input) {
       sound: Boolean(settings.sound ?? true),
       music: Boolean(settings.music ?? true),
     },
+    theme,
+    tutorialSeen,
   };
 }
 

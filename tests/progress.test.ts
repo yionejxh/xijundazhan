@@ -4,7 +4,7 @@ import { normalizeSave } from '../src/save-data';
 
 describe('进度存档码', () => {
   it('往返编解码保持进度一致', () => {
-    const data = { unlocked: 3, completed: [0, 1, 2], lastPlayed: 3, settings: { sound: false, music: true } };
+    const data = normalizeSave({ unlocked: 3, completed: [0, 1, 2], lastPlayed: 3, settings: { sound: false, music: true } });
     const code = encodeProgressCode(data, 'jxh');
     expect(code.startsWith('XJ1-')).toBe(true);
     expect(decodeProgressCode(code)).toEqual(data);
@@ -34,5 +34,12 @@ describe('存档数据校验', () => {
     expect(normalizeSave({ completed: [0, 0, 1, -2, 'x'] }).completed).toEqual([0, 1]);
     expect(normalizeSave({ unlocked: 2 }).completed).toEqual([0, 1]);
     expect(normalizeSave({ settings: { music: false } }).settings).toEqual({ sound: true, music: false });
+  });
+
+  it('默认雪天风格，并保留教程阅读记录', () => {
+    expect(normalizeSave(null).theme).toBe('snow');
+    expect(normalizeSave({ theme: 'classic' }).theme).toBe('classic');
+    expect(normalizeSave({ theme: '乱写' }).theme).toBe('snow');
+    expect(normalizeSave({ tutorialSeen: ['basics', 'basics', 42] }).tutorialSeen).toEqual(['basics']);
   });
 });

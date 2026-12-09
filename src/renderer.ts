@@ -1,4 +1,5 @@
 import type { Game } from './game';
+import { CORE_STYLES, paintBackground, type ThemeId } from './theme';
 import type { GameNode, Point, Team } from './types';
 import { tentaclePoint } from './tentacle-path';
 
@@ -26,6 +27,8 @@ export class Renderer {
   gestureStart: Point | null = null;
   gestureMode: 'connect' | 'cut' | null = null;
   gesturePath: Point[] = [];
+  /** 场景风格：雪天（默认）或微观。背景与菌核配色随它切换。 */
+  theme: ThemeId = 'snow';
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d');
@@ -68,7 +71,7 @@ export class Renderer {
     const ratio = this.canvas.width / this.cssWidth;
     const time = game.elapsed;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    this.drawBackground(time);
+    paintBackground(this.theme, ctx, this.cssWidth, this.cssHeight, this.scale, time);
     this.drawTerritories(game, time);
     this.drawCores(game, time);
     for (const tentacle of game.tentacles) this.drawTentacle(game, tentacle, time);
@@ -103,19 +106,20 @@ export class Renderer {
     }
   }
 
-  // 菌核：菌丝无法穿透的地形，画成带抑制环的不规则块。
+  // 菌核：菌丝无法穿透的地形。雪天是冰块，微观是深色矿核。
   private drawCores(game: Game, time: number): void {
     if (game.cores.length === 0) return;
     const ctx = this.context;
+    const style = CORE_STYLES[this.theme];
     for (const core of game.cores) {
       const x = core.x * this.cssWidth;
       const y = core.y * this.cssHeight;
       const radius = core.radius * Math.min(this.cssWidth, this.cssHeight);
       ctx.save();
       const halo = ctx.createRadialGradient(x, y, radius * 0.5, x, y, radius * 1.9);
-      halo.addColorStop(0, 'rgba(14, 32, 40, 0.72)');
-      halo.addColorStop(0.62, 'rgba(20, 48, 58, 0.28)');
-      halo.addColorStop(1, 'rgba(20, 48, 58, 0)');
+      halo.addColorStop(0, style.halo[0]);
+      halo.addColorStop(0.62, style.halo[1]);
+      halo.addColorStop(1, style.halo[2]);
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(x, y, radius * 1.9, 0, Math.PI * 2);
@@ -133,95 +137,24 @@ export class Renderer {
       }
       ctx.closePath();
       const body = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.36, radius * 0.12, x, y, radius * 1.05);
-      body.addColorStop(0, '#4c626a');
-      body.addColorStop(0.55, '#273940');
-      body.addColorStop(1, '#0f1c23');
+      body.addColorStop(0, style.body[0]);
+      body.addColorStop(0.55, style.body[1]);
+      body.addColorStop(1, style.body[2]);
       ctx.fillStyle = body;
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
+      ctx.shadowColor = style.shadow;
       ctx.shadowBlur = radius * 0.5;
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(150, 186, 190, 0.4)';
+      ctx.strokeStyle = style.stroke;
       ctx.lineWidth = Math.max(1, radius * 0.07);
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(x, y, radius * 0.46, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(164, 200, 204, 0.22)';
+      ctx.strokeStyle = style.ring;
       ctx.lineWidth = Math.max(1, radius * 0.05);
       ctx.stroke();
       ctx.restore();
     }
-  }
-
-  private drawBackground(time: number): void {
-    const ctx = this.context;
-    const w = this.cssWidth;
-    const h = this.cssHeight;
-    const wash = ctx.createRadialGradient(w * 0.48, h * 0.48, 0, w * 0.5, h * 0.5, Math.max(w, h) * 0.82);
-    wash.addColorStop(0, '#29424a');
-    wash.addColorStop(0.38, '#1a3039');
-    wash.addColorStop(0.72, '#10212c');
-    wash.addColorStop(1, '#09131e');
-    ctx.fillStyle = wash;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    const currents = [
-      { x: 0.18, y: 0.22, color: '#32b68d28', size: 0.27 },
-      { x: 0.78, y: 0.28, color: '#a154d529', size: 0.24 },
-      { x: 0.68, y: 0.82, color: '#e3a84f1c', size: 0.3 },
-      { x: 0.28, y: 0.76, color: '#328db527', size: 0.25 },
-      { x: 0.51, y: 0.49, color: '#54c18d1d', size: 0.34 },
-    ];
-    for (let i = 0; i < currents.length; i += 1) {
-      const current = currents[i];
-      const x = (current.x + Math.sin(time * 0.12 + i * 2.1) * 0.025) * w;
-      const y = (current.y + Math.cos(time * 0.1 + i) * 0.025) * h;
-      const radius = this.scale * current.size;
-      const fluid = ctx.createRadialGradient(x, y, radius * 0.05, x, y, radius);
-      fluid.addColorStop(0, current.color);
-      fluid.addColorStop(1, '#00000000');
-      ctx.fillStyle = fluid;
-      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-    }
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.strokeStyle = '#8ee2cf0c';
-    ctx.lineWidth = Math.max(1, this.scale * 0.001);
-    for (let i = 0; i < 7; i += 1) {
-      const x = ((i * 173 + 61) % 997) / 997 * w;
-      const y = ((i * 293 + 107) % 991) / 991 * h;
-      ctx.beginPath();
-      ctx.ellipse(x, y, this.scale * (0.035 + (i % 3) * 0.012), this.scale * 0.018, time * 0.035 + i, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    for (let i = 0; i < 90; i += 1) {
-      const x = ((i * 127 + 19) % 997) / 997 * w;
-      const baseY = ((i * 211 + 71) % 991) / 991 * h;
-      const drift = Math.sin(time * (0.22 + (i % 5) * 0.03) + i) * this.scale * 0.003;
-      const y = baseY + drift;
-      const r = this.scale * (0.001 + (i % 4) * 0.0008);
-      ctx.fillStyle = i % 8 === 0 ? '#b5e9ff4d' : '#81a6c32a';
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    for (let i = 0; i < 13; i += 1) {
-      const x = ((i * 191 + 63) % 997) / 997 * w;
-      const y = ((i * 307 + 91) % 991) / 991 * h;
-      const r = this.scale * (0.018 + (i % 4) * 0.009);
-      const halo = ctx.createRadialGradient(x, y, 0, x, y, r);
-      halo.addColorStop(0, i % 3 === 0 ? '#258d8133' : '#43377c20');
-      halo.addColorStop(1, '#00000000');
-      ctx.fillStyle = halo;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-    ctx.restore();
-    const vignette = ctx.createRadialGradient(w * 0.5, h * 0.46, this.scale * 0.22, w * 0.5, h * 0.5, Math.max(w, h) * 0.8);
-    vignette.addColorStop(0, '#00000000');
-    vignette.addColorStop(1, '#01030970');
-    ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, w, h);
   }
 
   private drawTentacle(game: Game, link: Game['tentacles'][number], time: number): void {

@@ -6,10 +6,13 @@ import {
   activeUserName, decodeProgressCode, encodeProgressCode, fetchProgress, normalizeUserName, probeProgress, saveProgress,
 } from './progress-db';
 import { campaignChapters } from './campaign';
+import { THEMES } from './theme';
 
 interface Callbacks {
   play: (index: number) => void;
   refresh?: () => void;
+  toggleTheme?: () => void;
+  resetTutorial?: () => void;
 }
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -40,27 +43,83 @@ export class Screens {
 
   showStart(): void {
     const resumeIndex = Math.min(this.data.lastPlayed, this.levels.length - 1);
-    this.show(`<section class="screen start-screen">
+    const brand = THEMES[this.data.theme];
+    const snow = this.data.theme === 'snow';
+    this.show(`<section class="screen start-screen ${snow ? 'snow-start' : ''}">
       <div class="title-emblem" aria-hidden="true">
         <span class="emblem-cell green">18</span><span class="emblem-cell red">9</span>
         <span class="emblem-link"></span><span class="emblem-link reverse"></span>
         <i class="emblem-spore spore-one"></i><i class="emblem-spore spore-two"></i><i class="emblem-spore spore-three"></i>
       </div>
       <div class="start-copy">
-        <p class="kicker">MICROSCOPIC BATTLEFIELD · ${this.levels.length} STAGES</p>
-        <h1>细菌大战</h1>
-        <p class="subtitle">连接菌球，输送细胞。夺取敌方菌落，赢下这场微观战争。</p>
+        <p class="kicker">${brand.kicker.replace('{count}', String(this.levels.length))}</p>
+        <h1>${brand.title}</h1>
+        <p class="subtitle">${brand.subtitle}</p>
         <div class="start-actions">
           <button class="primary play-button" data-action="play">${resumeIndex > 0 ? '继续战役' : 'PLAY GAME'}</button>
           <button class="secondary" data-action="levels">选择关卡</button>
+          <button class="secondary" data-action="theme">${brand.toggleLabel}</button>
+          <button class="text-button" data-action="guide">玩法说明</button>
           <button class="text-button" data-action="progress">进度存档 · ${activeUserName() ?? '本机'}</button>
         </div>
+        ${snow ? `<p class="health-note">预防感冒：${brand.healthNote}</p>` : ''}
         <p class="control-note">按住绿色菌球并拖向目标 · 拖动菌丝可切断并改道</p>
       </div>
     </section>`);
     this.layer.querySelector('[data-action="play"]')?.addEventListener('click', () => this.callbacks.play(resumeIndex));
     this.layer.querySelector('[data-action="levels"]')?.addEventListener('click', () => this.showLevels());
+    this.layer.querySelector('[data-action="guide"]')?.addEventListener('click', () => this.showGuide());
+    this.layer.querySelector('[data-action="theme"]')?.addEventListener('click', () => this.callbacks.toggleTheme?.());
     this.layer.querySelector('[data-action="progress"]')?.addEventListener('click', () => this.showProgress());
+  }
+
+  // 玩法说明：把机制、颜色含义和预防感冒的小事放在一页，老人小孩都能自己查。
+  showGuide(): void {
+    const brand = THEMES[this.data.theme];
+    const snow = this.data.theme === 'snow';
+    const entries: Array<[string, string]> = [
+      ['连接', '按住绿色菌球拖到目标后松手，菌丝会一节节生长，每长一节消耗能量；接通后持续输送细胞。'],
+      ['触手上限', '菌球下面的小圆圈是它能同时伸出的菌丝数量：能量 10 以下 1 条，10-49 两条，50-99 三条，100 以上四条。'],
+      ['切割', '从空白处按住并划过菌丝，松手后才切断。切口两侧的能量会按回缩进度逐步退回菌球。'],
+      ['对撞与撤退', '两条菌丝相向生长会撞在一起互相消耗。这时切断己方菌丝是全面撤退：所有己方菌丝一起回收。'],
+      ['菌核', '深色菌核无法穿透，菌丝必须绕路。'],
+      ['闭合领地', '三条己方菌丝首尾相接围成闭环后，圈内敌方菌球会被持续抽走能量，分给闭环上的菌球。'],
+      ['病毒性格', '右上角徽章：攻=猛冲，守=囤兵，机=捡漏，仇=记仇。针对性格安排先后顺序。'],
+    ];
+    const colors: Array<[string, string]> = [
+      ['green', snow ? '绿色 = 免疫细胞（你）' : '绿色 = 你的菌群'],
+      ['grey', '灰色 = 中立菌球，先占先得'],
+      ['red', '红色 = 普通感冒病毒'],
+      ['violet', '紫色 = 流感病毒，也会打红色'],
+      ['amber', '琥珀 = 更难缠的病毒'],
+    ];
+    this.show(`<section class="screen guide-screen">
+      <header class="screen-head">
+        <button class="icon-button secondary" data-action="back" aria-label="返回首页">←</button>
+        <div><p class="kicker">${brand.documentTitle} · GUIDE</p><h2>玩法说明</h2></div>
+        <span class="count">${this.levels.length} LEVELS</span>
+      </header>
+      <div class="level-scroll">
+        <div class="guide-colors">${colors.map(([tone, label]) => `<span class="guide-chip ${tone}">${label}</span>`).join('')}</div>
+        <div class="guide-grid">
+          ${entries.map(([title, text]) => `<article class="guide-card"><h3>${title}</h3><p>${text}</p></article>`).join('')}
+        </div>
+        ${snow ? `<div class="guide-health"><strong>预防感冒小贴士</strong>
+          <ul><li>洗手用流动水，搓够 20 秒，尤其是回家后和吃饭前。</li>
+          <li>每天开窗通风 2-3 次，每次 10 分钟以上。</li>
+          <li>咳嗽、打喷嚏用手肘挡住，不要用手掌捂嘴。</li>
+          <li>睡够觉、多喝水；感冒高发季少去人多不透气的地方。</li></ul>
+          <p class="guide-disclaimer">这是一款游戏，不能代替医生。持续高烧或呼吸困难请及时就医。</p></div>` : ''}
+        <div class="guide-actions">
+          <button class="secondary" data-action="reset-tutorial">重新播放新手教程</button>
+        </div>
+      </div>
+    </section>`);
+    this.layer.querySelector('[data-action="back"]')?.addEventListener('click', () => this.showStart());
+    this.layer.querySelector('[data-action="reset-tutorial"]')?.addEventListener('click', () => {
+      this.callbacks.resetTutorial?.();
+      this.showStart();
+    });
   }
 
   showProgress(): void {
@@ -275,12 +334,13 @@ export class Screens {
   showResult(game: Game, index: number): void {
     const won = game.status === 'won';
     const hasNext = won && index < this.levels.length - 1;
+    const brand = THEMES[this.data.theme];
     this.show(`<section class="screen result-screen">
       <div class="result-card">
         <div class="result-cell ${won ? 'victory' : 'defeat'}"><span></span></div>
         <p class="kicker">${won ? 'BATTLE WON' : 'BATTLE LOST'}</p>
-        <h2>${won ? '敌方菌群已清除' : '玩家菌群已失守'}</h2>
-        <p class="result-copy">${won ? `第 ${index + 1} 关完成 · 用时 ${Math.floor(game.elapsed)} 秒` : '重新组织输送路线，集中力量突破敌方菌落。'}</p>
+        <h2>${won ? brand.winTitle : brand.loseTitle}</h2>
+        <p class="result-copy">${won ? brand.winCopy(Math.floor(game.elapsed), index + 1) : brand.loseCopy}</p>
         <div class="result-actions">
           ${hasNext ? '<button class="primary large" data-action="continue">CONTINUE</button>' : ''}
           <button class="${hasNext ? 'secondary' : 'primary'} large" data-action="replay">${won ? '再玩一次' : '重玩'}</button>
@@ -291,6 +351,10 @@ export class Screens {
     this.layer.querySelector('[data-action="continue"]')?.addEventListener('click', () => this.callbacks.play(index + 1));
     this.layer.querySelector('[data-action="replay"]')?.addEventListener('click', () => this.callbacks.play(index));
     this.layer.querySelector('[data-action="levels"]')?.addEventListener('click', () => this.showLevels());
+  }
+
+  get visible(): boolean {
+    return !this.layer.hidden;
   }
 
   hide(): void {

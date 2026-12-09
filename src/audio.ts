@@ -1,3 +1,4 @@
+import type { MusicSeason } from './theme';
 import type { SoundName } from './types';
 
 type Wave = OscillatorType;
@@ -65,6 +66,47 @@ const SECTIONS: MusicSection[] = [
   },
 ];
 
+// 雪天配乐：钟琴 + 雪橇铃。音色靠高频泛音做出铃声，但每个音仍在 0.35 秒内衰减完，
+// 不留长音；节奏比微观版更松，像窗外落雪。
+const WINTER_SECTIONS: MusicSection[] = [
+  {
+    name: '初雪', stepMs: 176, root: 523.25, scale: MAJOR,
+    chords: [[0, 2, 4], [4, 6, 1], [5, 0, 2], [3, 5, 0]],
+    melody: [0, -1, 2, 4, -1, 2, 4, 5, -1, 4, 2, -1, 0, 2, -1, -1],
+    lead: 'sine', brightness: 1,
+  },
+  {
+    name: '雪橇铃', stepMs: 162, root: 392, scale: MAJOR_PENTA,
+    chords: [[0, 2, 4], [3, 5, 0], [4, 6, 1], [0, 2, 4]],
+    melody: [4, -1, 2, 0, 2, 4, -1, 5, 4, -1, 2, 0, -1, 4, 2, -1],
+    lead: 'sine', brightness: 1,
+  },
+  {
+    name: '冰晶', stepMs: 184, root: 587.33, scale: LYDIAN,
+    chords: [[0, 2, 4], [4, 6, 1], [3, 5, 0], [5, 0, 2]],
+    melody: [0, 2, -1, 4, 5, -1, 4, 2, -1, 0, 2, 4, -1, 5, -1, -1],
+    lead: 'sine', brightness: 0.95,
+  },
+  {
+    name: '踏雪冲刺', stepMs: 156, root: 440, scale: MIXOLYDIAN,
+    chords: [[0, 2, 4], [4, 6, 1], [0, 2, 4], [3, 5, 0]],
+    melody: [0, 2, 4, -1, 5, 4, 2, -1, 4, 2, 0, 2, -1, 4, 5, -1],
+    lead: 'triangle', brightness: 1,
+  },
+  {
+    name: '暖手', stepMs: 180, root: 349.23, scale: MAJOR,
+    chords: [[0, 2, 4], [5, 0, 2], [3, 5, 0], [4, 6, 1]],
+    melody: [0, -1, 4, 2, -1, 4, 5, -1, 2, 0, -1, 4, 2, -1, -1, -1],
+    lead: 'sine', brightness: 0.9,
+  },
+  {
+    name: '窗花', stepMs: 170, root: 493.88, scale: MAJOR,
+    chords: [[0, 2, 4], [3, 5, 0], [0, 2, 4], [4, 6, 1]],
+    melody: [0, 2, -1, 5, 4, 2, -1, 0, 2, -1, 4, 5, -1, 2, 0, -1],
+    lead: 'sine', brightness: 1,
+  },
+];
+
 function semitone(root: number, offset: number): number {
   return root * Math.pow(2, offset / 12);
 }
@@ -89,6 +131,8 @@ interface VoiceOptions {
 export class AudioManager {
   enabled = true;
   musicEnabled = true;
+  private season: MusicSeason = 'winter';
+  private sections: MusicSection[] = WINTER_SECTIONS;
   private context?: AudioContext;
   private readonly activeEffects = new Set<AudioScheduledSourceNode>();
   private readonly activeMusic = new Set<AudioScheduledSourceNode>();
@@ -140,6 +184,16 @@ export class AudioManager {
   // 0=平静（菜单、残局），1=高压（多敌、对撞）。由主循环按战况持续写入。
   setIntensity(value: number): void {
     this.targetIntensity = Math.max(0, Math.min(1, value));
+  }
+
+  /** 切换配乐季：雪天用钟琴与雪橇铃，微观用马林巴与木鱼。切歌时从段落开头重来。 */
+  setSeason(season: MusicSeason): void {
+    if (this.season === season) return;
+    this.season = season;
+    this.sections = season === 'winter' ? WINTER_SECTIONS : SECTIONS;
+    const playing = this.musicTimer !== undefined;
+    if (playing) this.stopMusic();
+    if (playing) this.startMusic();
   }
 
   play(name: SoundName): void {
@@ -242,7 +296,8 @@ export class AudioManager {
       this.musicTimer = undefined;
       return;
     }
-    const section = SECTIONS[this.sectionIndex];
+    const section = this.sections[this.sectionIndex];
+    const winter = this.season === 'winter';
     this.intensity += (this.targetIntensity - this.intensity) * 0.14;
     const intensity = this.intensity;
     const stepInSection = this.sectionStep;
@@ -251,53 +306,67 @@ export class AudioManager {
     const chord = section.chords[bar];
     const chordRoot = degreeToSemitone(section.scale, chord[0]);
 
-    // 低音木鱼：只在节奏点上跳一下，短到听不出拖尾。
+    // 低音：微观是木鱼，雪天是包着绒布的软鼓，都在节奏点上短促一跳。
     if (step === 0 || step === 8) {
-      this.musicVoice(semitone(section.root, chordRoot - 12), 0.16, 0.05 + intensity * 0.018,
-        { type: 'triangle', attack: 0.004, echo: 0.05, filter: 420 + section.brightness * 240 });
+      this.musicVoice(semitone(section.root, chordRoot - 12), winter ? 0.2 : 0.16,
+        0.042 + intensity * 0.016,
+        winter
+          ? { type: 'sine', attack: 0.004, echo: 0.05, slide: -24 }
+          : { type: 'triangle', attack: 0.004, echo: 0.05, filter: 420 + section.brightness * 240 });
     } else if (step === 12) {
       this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[0] + 4) - 12),
-        0.12, 0.034 + intensity * 0.014,
-        { type: 'triangle', attack: 0.003, echo: 0.05, filter: 460 + section.brightness * 240 });
+        winter ? 0.16 : 0.12, 0.03 + intensity * 0.013,
+        winter
+          ? { type: 'sine', attack: 0.004, echo: 0.05, slide: -18 }
+          : { type: 'triangle', attack: 0.003, echo: 0.05, filter: 460 + section.brightness * 240 });
     }
 
-    // 主旋律：马林巴拨奏，0.2 秒内衰减完；战况越紧弹得越密。
+    // 主旋律：微观用马林巴拨奏，雪天用钟琴；全部在 0.35 秒内衰减完。
     const melodyDegree = section.melody[step];
     const gate = this.rand(this.musicStep * 1.37 + this.sectionIndex * 17.3);
     if (melodyDegree >= 0 && gate < 0.76 + intensity * 0.22) {
       const frequency = semitone(section.root, degreeToSemitone(section.scale, chord[0] + melodyDegree) + 12);
-      this.musicVoice(frequency, 0.2, 0.03 + section.brightness * 0.016,
-        {
-          type: section.lead, attack: 0.003, echo: 0.18,
-          filter: 2200 + section.brightness * 2600,
-          detune: this.rand(this.musicStep + 3) * 3 - 1.5,
-        });
+      if (winter) {
+        this.bellVoice(frequency, 0.34, 0.026 + section.brightness * 0.012);
+      } else {
+        this.musicVoice(frequency, 0.2, 0.03 + section.brightness * 0.016,
+          {
+            type: section.lead, attack: 0.003, echo: 0.18,
+            filter: 2200 + section.brightness * 2600,
+            detune: this.rand(this.musicStep + 3) * 3 - 1.5,
+          });
+      }
       if (gate > 0.94) {
         this.musicVoice(frequency * 2, 0.16, 0.01, { type: 'sine', attack: 0.003, echo: 0.3 });
       }
     }
 
-    // 钟琴点缀：偶尔一响，依然在 0.26 秒内衰减干净。
+    // 高音点缀：偶尔一响，依然在 0.3 秒内衰减干净。
     if ((step === 6 || step === 14) && this.rand(this.musicStep * 2.11) < 0.34 + section.brightness * 0.42) {
-      this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[2] + 7) + 24), 0.26, 0.01,
-        { type: 'sine', attack: 0.004, echo: 0.35 });
+      const sparkle = semitone(section.root, degreeToSemitone(section.scale, chord[2] + 7) + 24);
+      if (winter) this.bellVoice(sparkle, 0.3, 0.009);
+      else this.musicVoice(sparkle, 0.26, 0.01, { type: 'sine', attack: 0.004, echo: 0.35 });
     }
 
-    // 打击：软底鼓 + 沙锤，全部是极短脉冲。
+    // 打击：软底鼓 + 沙锤；雪天把沙锤换成雪橇铃，声音更亮更脆。
     if (step === 0 || step === 8) {
-      this.musicVoice(104, 0.1, 0.042 + intensity * 0.014, { type: 'sine', attack: 0.002, echo: 0, slide: -38 });
+      this.musicVoice(winter ? 92 : 104, 0.11, 0.038 + intensity * 0.013,
+        { type: 'sine', attack: 0.002, echo: 0, slide: -38 });
     }
     if (step % 4 === 2) {
-      this.noiseVoice(0.04, 0.006 + intensity * 0.004, 5200 + section.brightness * 1200, 0, 0.002, 0.05);
+      this.noiseVoice(0.04, 0.006 + intensity * 0.004,
+        winter ? 7600 + section.brightness * 1400 : 5200 + section.brightness * 1200, 0, 0.002,
+        winter ? 0.12 : 0.05);
     }
     if (intensity > 0.58 && (step === 4 || step === 12)) {
-      this.noiseVoice(0.055, 0.008, 2800, 0, 0.003, 0.06);
+      this.noiseVoice(winter ? 0.06 : 0.055, 0.008, winter ? 4200 : 2800, 0, 0.003, 0.06);
     }
 
     // 高压时加的是更亮的短对位句，而不是低频轰鸣。
     if (intensity > 0.68 && (step === 7 || step === 15)) {
-      this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[2] + 2) + 24), 0.15, 0.012,
-        { type: 'triangle', attack: 0.004, echo: 0.26 });
+      const counter = semitone(section.root, degreeToSemitone(section.scale, chord[2] + 2) + 24);
+      if (winter) this.bellVoice(counter, 0.26, 0.008);
+      else this.musicVoice(counter, 0.15, 0.012, { type: 'triangle', attack: 0.004, echo: 0.26 });
     }
 
     this.musicStep += 1;
@@ -306,7 +375,7 @@ export class AudioManager {
       this.sectionStep = 0;
       this.advanceSection(intensity);
     }
-    this.musicTimer = window.setTimeout(this.scheduleMusic, SECTIONS[this.sectionIndex].stepMs);
+    this.musicTimer = window.setTimeout(this.scheduleMusic, this.sections[this.sectionIndex].stepMs);
   };
 
   private advanceSection(intensity: number): void {
@@ -314,8 +383,15 @@ export class AudioManager {
       && this.rand(this.musicStep * 0.91) < 0.6) {
       this.sectionIndex = TENSE_SECTION;
     } else {
-      this.sectionIndex = (this.sectionIndex + 1) % SECTIONS.length;
+      this.sectionIndex = (this.sectionIndex + 1) % this.sections.length;
     }
+  }
+
+  // 钟琴音色：基音 + 两个快速衰减的泛音，听起来像小铃铛，但不会有长尾。
+  private bellVoice(frequency: number, duration: number, volume: number): void {
+    this.musicVoice(frequency, duration, volume, { type: 'sine', attack: 0.002, echo: 0.28 });
+    this.musicVoice(frequency * 2.01, duration * 0.55, volume * 0.34, { type: 'sine', attack: 0.002, echo: 0.2 });
+    this.musicVoice(frequency * 3.02, duration * 0.34, volume * 0.15, { type: 'sine', attack: 0.002, echo: 0.14 });
   }
 
   private musicVoice(frequency: number, duration: number, volume: number, options: VoiceOptions = {}): void {

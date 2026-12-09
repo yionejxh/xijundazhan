@@ -7,6 +7,8 @@ import { activeUserName, fetchProgress, localProgress } from './progress-db';
 import { Renderer } from './renderer';
 import { Screens } from './screens';
 import { loadSave, persist } from './storage';
+import { THEMES, normalizeTheme } from './theme';
+import { Tutorial } from './tutorial';
 
 validateLevels(levels);
 const canvas = document.getElementById('canvas');
@@ -22,7 +24,11 @@ const data = loadSave();
 data.unlocked = Math.min(data.unlocked, levels.length - 1);
 data.completed = data.completed.filter(index => index < levels.length);
 data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
+// 每次打开都以雪天风格进入（预防感冒主题），切换风格只影响本次游玩。
+data.theme = 'snow';
 const touchDevice = navigator.maxTouchPoints > 0;
+const canvasWrap = document.querySelector('.canvas-wrap');
+if (!(canvasWrap instanceof HTMLElement)) throw new Error('缺少画布容器');
 function syncOrientationFallback(): void {
   document.body.classList.toggle('mobile-portrait', touchDevice && matchMedia('(orientation: portrait)').matches);
 }
@@ -51,6 +57,12 @@ const game = new Game(levels[currentIndex]);
 const renderer = new Renderer(canvas);
 const input = new Input(canvas, game, renderer);
 const audio = new AudioManager();
+const tutorial = new Tutorial(canvasWrap, data.tutorialSeen);
+tutorial.onSeen = id => {
+  if (data.tutorialSeen.includes(id)) return;
+  data.tutorialSeen.push(id);
+  persist(data);
+};
 const screens = new Screens(levels, data, {
   play: index => {
     void requestLandscape();
@@ -61,6 +73,7 @@ const screens = new Screens(levels, data, {
     game.load(levels[index]);
     renderer.dragPoint = null;
     input.cancelGesture();
+    tutorial.onLevelStart();
     screens.hide();
   },
   // 读取进度/导入存档码后统一刷新设置与关卡数据。
@@ -69,9 +82,23 @@ const screens = new Screens(levels, data, {
     data.completed = data.completed.filter(index => index < levels.length);
     data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
     persist(data);
+    applyTheme();
     applySound();
     applyMusic();
     updateHud();
+  },
+  // 一键切换风格：雪天（默认）↔ 微观，切完停在新风格的首页。
+  toggleTheme: () => {
+    data.theme = data.theme === 'snow' ? 'classic' : 'snow';
+    persist(data);
+    applyTheme();
+    screens.showStart();
+  },
+  // 玩法说明里的“重新播放新手教程”：清空已读记录即可。
+  resetTutorial: () => {
+    data.tutorialSeen = [];
+    tutorial.reset();
+    persist(data);
   },
 });
 
@@ -102,6 +129,23 @@ function applyMusic(): void {
   persist(data);
 }
 
+// 主题：页面底色、标题、配乐季与画布背景一起切换。
+function applyTheme(): void {
+  data.theme = normalizeTheme(data.theme);
+  const brand = THEMES[data.theme];
+  document.body.classList.toggle('theme-snow', data.theme === 'snow');
+  document.body.classList.toggle('theme-classic', data.theme === 'classic');
+  document.title = brand.documentTitle;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', brand.metaColor);
+  document.querySelector('meta[name="description"]')?.setAttribute('content', brand.description);
+  const hudKicker = document.getElementById('hud-kicker');
+  if (hudKicker) hudKicker.textContent = brand.hudKicker;
+  document.querySelector('.game-shell')?.setAttribute('aria-label', `${brand.documentTitle}游戏区域`);
+  document.getElementById('canvas')?.setAttribute('aria-label', `${brand.documentTitle}战场`);
+  renderer.theme = data.theme;
+  audio.setSeason(brand.season);
+}
+
 function updateHud(): void {
   const friendly = game.nodes.filter(node => node.team === 'friendly').length;
   const hostile = game.nodes.filter(node => node.team !== 'friendly').length;
@@ -110,7 +154,7 @@ function updateHud(): void {
   const seconds = Math.floor(game.elapsed);
   ui.timer.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   ui.stage.textContent = `STAGE ${String(currentIndex + 1).padStart(3, '0')}`;
-  ui.tip.hidden = game.tentacles.length > 0 || game.elapsed > 8;
+  ui.tip.hidden = tutorial.visible || game.tentacles.length > 0 || game.elapsed > 8;
   // 战况压力驱动音乐：敌群越多、菌丝越密、发生对撞，配器越紧张。
   const hostiles = game.nodes.filter(node => node.team !== 'friendly' && node.team !== 'neutral').length;
   const activeLinks = game.tentacles.filter(link => link.team === 'friendly' && link.state !== 'retracting').length;
@@ -175,11 +219,13 @@ function frame(now: number): void {
   // 归一化坐标要换算成屏幕真实距离（菌核阻挡、领地判定都依赖它）。
   game.aspect = renderer.width / Math.max(1, renderer.height);
   if (game.status === 'running') game.update(delta);
+  tutorial.update(delta, game, currentIndex, game.status === 'running' && !screens.visible);
   renderer.render(game);
   updateHud();
   requestAnimationFrame(frame);
 }
 
+applyTheme();
 applySound();
 applyMusic();
 game.showMenu();
@@ -196,7 +242,9 @@ if (boundUser) {
     data.unlocked = Math.min(data.unlocked, levels.length - 1);
     data.completed = data.completed.filter(index => index < levels.length);
     data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
+    data.theme = 'snow';
     persist(data);
+    applyTheme();
     applySound();
     applyMusic();
     screens.showStart();
