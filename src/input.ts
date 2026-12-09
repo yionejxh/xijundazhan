@@ -77,6 +77,8 @@ export class Input {
     const point = this.renderer.clientToBoard(event.clientX, event.clientY);
     const node = this.cellAt(point);
     const from = this.game.selected;
+    // 触屏手指比鼠标粗，划线判定放宽一点，松手前的预览用的是同一个范围。
+    this.game.cutSlack = event.pointerType === 'touch' ? 1.8 : 1;
 
     if (node && node.team === 'friendly') {
       // 已有选择时点另一个己方菌球：能连就直接连，连不上就切换选择。

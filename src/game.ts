@@ -1,8 +1,11 @@
 import type {
   CoreSeed, GameNode, GameStatus, LevelDefinition, Personality, Point, SoundName, Team, Unit,
 } from './types';
-import { pointInTriangle, segmentHitsCore } from './geometry';
+import { pointInTriangle, segmentDistance, segmentHitsCore } from './geometry';
 import { tentaclePoint } from './tentacle-path';
+
+/** 划线判定半径：大致等于菌丝在屏幕上的描边半径，只有真擦到才算切中。 */
+const CUT_REACH = 0.0135;
 
 export interface Tentacle {
   id: number;
@@ -53,6 +56,8 @@ export class Game {
   /** 画布宽高比，由渲染循环写入，用于把归一化坐标换算成屏幕上的真实距离。 */
   aspect = 1;
   selected: string | null = null;
+  /** 手指比鼠标粗，触屏操作时由输入层放宽切割判定，预览用的是同一个值。 */
+  cutSlack = 1;
   elapsed = 0;
   onStatus?: (status: GameStatus) => void;
   onSound?: (name: SoundName) => void;
@@ -344,55 +349,52 @@ export class Game {
     tentacle.pulse = 1;
   }
 
-  tentacleAt(x: number, y: number, tolerance = 0.025): TentacleHit | undefined {
-    let nearest: TentacleHit | undefined;
-    let nearestDistance = tolerance;
+  // 划线切割的命中计算：逐段比对菌丝折线，只认真正擦到描边的那些，
+  // 附近并排的菌丝不会再被一起带走。
+  private cutHits(from: Point, to: Point, reach: number): TentacleHit[] {
+    const hits: TentacleHit[] = [];
     for (const link of this.tentacles) {
       if (link.team !== 'friendly') continue;
       if (link.state === 'cutting' || link.state === 'retracting') continue;
-      const from = this.nodeById(link.from);
-      const to = this.nodeById(link.to);
-      if (!from || !to) continue;
+      const source = this.nodeById(link.from);
+      const target = this.nodeById(link.to);
+      if (!source || !target) continue;
       const drawnLength = link.state === 'connected' ? 1 : link.state === 'clashing'
-        ? link.displayFraction ?? 0.5 : link.length / link.requiredLength;
-      let bestDistance = nearestDistance;
-      let bestProgress = 0;
-      const samples = Math.max(8, Math.ceil(drawnLength * 64));
-      let previous = tentaclePoint(from, to, from.id, to.id, 0, this.elapsed);
+        ? link.displayFraction ?? 0.5 : Math.min(1, link.length / link.requiredLength);
+      if (drawnLength <= 0.02) continue;
+      const samples = Math.max(8, Math.ceil(drawnLength * 48));
+      let bestDistance = reach;
+      let bestProgress = -1;
+      let previous = tentaclePoint(source, target, link.from, link.to, 0, this.elapsed);
       for (let i = 1; i <= samples; i += 1) {
         const progress = drawnLength * i / samples;
-        const next = tentaclePoint(from, to, from.id, to.id, progress, this.elapsed);
-        const dx = next.x - previous.x;
-        const dy = next.y - previous.y;
-        const segmentLength2 = dx * dx + dy * dy;
-        const ratio = segmentLength2 === 0 ? 0 : Math.max(0, Math.min(1, ((x - previous.x) * dx + (y - previous.y) * dy) / segmentLength2));
-        const distance = Math.hypot(x - (previous.x + ratio * dx), y - (previous.y + ratio * dy));
+        const next = tentaclePoint(source, target, link.from, link.to, progress, this.elapsed);
+        const distance = segmentDistance(from, to, previous, next, this.aspect);
         if (distance < bestDistance) {
           bestDistance = distance;
-          bestProgress = drawnLength * (i - 1 + ratio) / samples;
+          bestProgress = drawnLength * (i - 0.5) / samples;
         }
         previous = next;
       }
-      if (bestDistance < nearestDistance) {
-        nearest = { tentacle: link, fraction: bestProgress / Math.max(0.001, drawnLength) };
-        nearestDistance = bestDistance;
-      }
+      if (bestProgress >= 0) hits.push({ tentacle: link, fraction: bestProgress / Math.max(0.001, drawnLength) });
     }
-    return nearest;
+    return hits;
   }
 
   cutAlong(from: Point, to: Point): boolean {
-    const distance = Math.hypot(to.x - from.x, to.y - from.y);
-    const steps = Math.max(1, Math.ceil(distance / 0.012));
-    let cut = false;
-    for (let step = 0; step <= steps; step += 1) {
-      const t = step / steps;
-      const hit = this.tentacleAt(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, 0.07);
-      if (!hit) continue;
-      this.cutTentacle(hit.tentacle.id, hit.fraction);
-      cut = true;
+    const hits = this.cutHits(from, to, CUT_REACH * Math.min(1, this.aspect) * this.cutSlack);
+    for (const hit of hits) this.cutTentacle(hit.tentacle.id, hit.fraction);
+    return hits.length > 0;
+  }
+
+  /** 划线预览：这一笔最终会切断哪些己方菌丝（松手前就能看见）。 */
+  cutTargets(path: Point[]): number[] {
+    const reach = CUT_REACH * Math.min(1, this.aspect) * this.cutSlack;
+    const ids = new Set<number>();
+    for (let index = 1; index < path.length; index += 1) {
+      for (const hit of this.cutHits(path[index - 1], path[index], reach)) ids.add(hit.tentacle.id);
     }
-    return cut;
+    return [...ids];
   }
 
   update(delta: number): void {

@@ -26,6 +26,51 @@ export function segmentHitsCore(
   return Math.hypot(nearestX - c.x, nearestY - c.y) <= core.radius;
 }
 
+/** 点到线段的最短距离（aspect = 画布宽 / 高）。 */
+export function pointSegmentDistance(point: Point, a: Point, b: Point, aspect = 1): number {
+  const p = scaled(point.x, point.y, aspect);
+  const start = scaled(a.x, a.y, aspect);
+  const end = scaled(b.x, b.y, aspect);
+  return pointSegmentDistanceScaled(p, start, end);
+}
+
+function pointSegmentDistanceScaled(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared <= 1e-12) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared));
+  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
+}
+
+function orientation(a: Point, b: Point, c: Point): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+/** 两线段最短距离；真正相交时为 0。用于划线切割：只有擦过才算切到。 */
+export function segmentDistance(
+  a1: Point,
+  a2: Point,
+  b1: Point,
+  b2: Point,
+  aspect = 1,
+): number {
+  const A1 = scaled(a1.x, a1.y, aspect);
+  const A2 = scaled(a2.x, a2.y, aspect);
+  const B1 = scaled(b1.x, b1.y, aspect);
+  const B2 = scaled(b2.x, b2.y, aspect);
+  const cross = orientation(A1, A2, B1) * orientation(A1, A2, B2) < 0
+    && orientation(B1, B2, A1) * orientation(B1, B2, A2) < 0;
+  if (cross) return 0;
+  // 端点相碰、共线重叠、T 形相接这些退化情况，用四个端点距离就能覆盖。
+  return Math.min(
+    pointSegmentDistanceScaled(A1, B1, B2),
+    pointSegmentDistanceScaled(A2, B1, B2),
+    pointSegmentDistanceScaled(B1, A1, A2),
+    pointSegmentDistanceScaled(B2, A1, A2),
+  );
+}
+
 /** 点是否落在三角形内（用于闭合菌丝领地判定）。 */
 export function pointInTriangle(
   point: Point,

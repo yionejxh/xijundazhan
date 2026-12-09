@@ -27,6 +27,9 @@ export class Renderer {
   gestureStart: Point | null = null;
   gestureMode: 'connect' | 'cut' | null = null;
   gesturePath: Point[] = [];
+  /** 划线预览：已经确认会被切断的菌丝 id，以及已经检查到路径的哪一段。 */
+  private previewHits = new Set<number>();
+  private previewChecked = 0;
   /** 场景风格：雪天（默认）或微观。背景与菌核配色随它切换。 */
   theme: ThemeId = 'snow';
 
@@ -74,6 +77,8 @@ export class Renderer {
     paintBackground(this.theme, ctx, this.cssWidth, this.cssHeight, this.scale, time);
     this.drawTerritories(game, time);
     this.drawCores(game, time);
+    // 切割预览画在菌丝下面：金色轮廓围在管身外侧，不挡住管上的能量数字。
+    if (this.gestureMode === 'cut' && this.gesturePath.length > 1) this.drawCutPreview(game, time);
     for (const tentacle of game.tentacles) this.drawTentacle(game, tentacle, time);
     if (this.gestureMode && this.dragPoint) this.drawDragLine(game, time);
     for (const unit of game.units) this.drawUnit(unit, game);
@@ -157,6 +162,34 @@ export class Renderer {
     }
   }
 
+  // 菌丝折线：把一段进度区间转成像素路径，描边和腔室都用它。
+  private traceTentacle(
+    link: Game['tentacles'][number],
+    from: GameNode,
+    to: GameNode,
+    start: number,
+    end: number,
+    time: number,
+  ): void {
+    const ctx = this.context;
+    const samples = Math.max(2, Math.ceil(Math.abs(end - start) * 90));
+    ctx.beginPath();
+    for (let index = 0; index <= samples; index += 1) {
+      const point = tentaclePoint(from, to, link.from, link.to, start + (end - start) * index / samples, time);
+      const px = point.x * this.cssWidth;
+      const py = point.y * this.cssHeight;
+      if (index === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+  }
+
+  private visibleProgress(link: Game['tentacles'][number]): number {
+    if (link.state === 'connected') return 1;
+    if (link.state === 'clashing') return link.displayFraction ?? 0.5;
+    if (link.state === 'cutting') return 1;
+    return Math.max(0, Math.min(1, link.length / link.requiredLength));
+  }
+
   private drawTentacle(game: Game, link: Game['tentacles'][number], time: number): void {
     const from = game.nodeById(link.from);
     const to = game.nodeById(link.to);
@@ -168,7 +201,6 @@ export class Renderer {
     const by = to.y * this.cssHeight;
     const dx = bx - ax;
     const dy = by - ay;
-    const length = Math.hypot(dx, dy) || 1;
     const retractScale = link.retractStartLength && link.retractStartLength > 0
       ? link.length / link.retractStartLength : 1;
     const progress = link.state === 'connected' ? 1 : link.state === 'clashing'
@@ -177,81 +209,127 @@ export class Renderer {
         ? (link.retractVisualLength ?? link.length / link.requiredLength) * retractScale
         : Math.max(0, Math.min(1, link.length / link.requiredLength));
     const color = COLORS[link.team];
-    const width = this.scale * (0.009 + link.pulse * 0.004);
-    const pointAt = (t: number): Point => {
-      const point = tentaclePoint(from, to, link.from, link.to, t, time);
-      return { x: point.x * this.cssWidth, y: point.y * this.cssHeight };
-    };
+    const transit = game.units.reduce((count, unit) => count + (unit.routeId === link.id ? 1 : 0), 0);
+    // 菌丝里存着的能量就是已经长出来的长度：越粗、分节越密 = 存得越多。
+    const energy = Math.min(1, Math.max(0, link.length) / 22);
+    const flow = Math.min(1, transit / 7);
+    const width = this.scale * (0.0058 + energy * 0.0085 + link.pulse * 0.0026);
+    const spacing = this.scale * (0.031 - energy * 0.011);
+    const drift = (time * this.scale * (0.016 + flow * 0.05)) % Math.max(1, spacing);
+    const pixelLength = Math.hypot(dx, dy);
     const ranges: Array<[number, number]> = link.state === 'cutting'
       ? [[0, (link.cutFraction ?? 0.5) * (1 - link.cutProgress)], [
         (link.cutFraction ?? 0.5) + ((link.cutReach ?? 1) - (link.cutFraction ?? 0.5)) * link.cutProgress,
         link.cutReach ?? 1,
       ]]
-      : link.state === 'clashing' ? [[0, progress]] : [[0, progress]];
-    const path = (start: number, end: number): void => {
-      ctx.beginPath();
-      const samples = Math.max(2, Math.ceil(Math.abs(end - start) * 90));
-      const first = pointAt(start);
-      ctx.moveTo(first.x, first.y);
-      for (let i = 1; i <= samples; i += 1) {
-        const point = pointAt(start + (end - start) * i / samples);
-        ctx.lineTo(point.x, point.y);
+      : [[0, progress]];
+
+    const strokeRanges = (style: string, lineWidth: number, alpha = 1): void => {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = lineWidth;
+      ctx.globalAlpha = alpha;
+      for (const [start, end] of ranges) {
+        if (Math.abs(end - start) <= 0.001) continue;
+        this.traceTentacle(link, from, to, start, end, time);
+        ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     };
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.shadowColor = color.glow;
-    ctx.shadowBlur = this.scale * 0.032;
-    ctx.strokeStyle = '#0b1018';
-    ctx.lineWidth = width * 2.05;
-    for (const [start, end] of ranges) { if (Math.abs(end - start) > 0.001) { path(start, end); ctx.stroke(); } }
-    ctx.shadowBlur = this.scale * 0.018;
-    ctx.strokeStyle = color.dark;
-    ctx.lineWidth = width * 1.45;
-    for (const [start, end] of ranges) { if (Math.abs(end - start) > 0.001) { path(start, end); ctx.stroke(); } }
-    ctx.strokeStyle = color.core;
-    ctx.lineWidth = width * 0.86;
+    ctx.shadowBlur = this.scale * (0.022 + energy * 0.014);
+    strokeRanges('#0b1018', width * 2.1);
+    ctx.shadowBlur = this.scale * 0.01;
+    strokeRanges(color.dark, width * 1.42);
+    // 管腔留出半透明底色，让里面的腔室透出来，不再是一整块实心长条。
+    ctx.shadowBlur = 0;
+    strokeRanges(color.core, width * 0.92, 0.42);
+
+    const totalSpan = ranges.reduce((sum, [start, end]) => sum + Math.abs(end - start), 0);
     for (const [start, end] of ranges) {
-      if (Math.abs(end - start) <= 0.001) continue;
-      path(start, end);
-      ctx.stroke();
-      const spacing = this.scale * 0.012;
-      const rangeLength = Math.abs(end - start) * length;
-      const count = Math.ceil(rangeLength / spacing);
-      for (let i = 0; i < count; i += 1) {
-        const sectionLength = Math.min(spacing * 0.84, Math.max(0, rangeLength - i * spacing) * 0.84);
-        const distanceAlong = Math.min(rangeLength, i * spacing + sectionLength / 2);
-        const t = start + (end - start) * distanceAlong / Math.max(0.001, rangeLength);
-        const center = pointAt(t);
-        const before = pointAt(Math.max(Math.min(start, end), t - 0.003));
-        const after = pointAt(Math.min(Math.max(start, end), t + 0.003));
-        const segmentAngle = Math.atan2(after.y - before.y, after.x - before.x);
+      const span = Math.abs(end - start);
+      if (span <= 0.004 || totalSpan <= 0.004) continue;
+      const rangeLength = span * pixelLength;
+      const count = Math.max(1, Math.floor(rangeLength / spacing));
+      const chamberLength = spacing * 0.46;
+      const chamberHeight = width * 0.8;
+      for (let index = 0; index < count; index += 1) {
+        const distance = drift + index * spacing;
+        if (distance > rangeLength) break;
+        const t = start + (end - start) * distance / Math.max(1, rangeLength);
+        const point = tentaclePoint(from, to, link.from, link.to, t, time);
+        const before = tentaclePoint(from, to, link.from, link.to, Math.max(0, t - 0.004), time);
+        const after = tentaclePoint(from, to, link.from, link.to, Math.min(1, t + 0.004), time);
+        const angle = Math.atan2((after.y - before.y) * this.cssHeight, (after.x - before.x) * this.cssWidth);
+        // 一节一节鼓起的小腔室：管身有分节感，不再是一整块。
         ctx.save();
-        ctx.translate(center.x, center.y);
-        ctx.rotate(segmentAngle);
+        ctx.translate(point.x * this.cssWidth, point.y * this.cssHeight);
+        ctx.rotate(angle);
         ctx.beginPath();
-        ctx.roundRect(-sectionLength / 2, -width * 0.39, sectionLength, width * 0.78, width * 0.35);
-        ctx.fillStyle = i % 3 === 1 ? color.light : color.core;
+        ctx.roundRect(-chamberLength, -chamberHeight, chamberLength * 2, chamberHeight * 2, chamberHeight * 0.66);
+        ctx.fillStyle = color.dark;
         ctx.fill();
-        ctx.strokeStyle = color.dark;
-        ctx.globalAlpha = 0.8;
-        ctx.lineWidth = Math.max(0.8, width * 0.08);
-        ctx.stroke();
-        ctx.globalAlpha = 0.55;
-        ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.ellipse(-sectionLength * 0.08, -width * 0.16, sectionLength * 0.27, Math.max(0.7, width * 0.08), 0, 0, Math.PI * 2);
+        ctx.roundRect(-chamberLength * 0.82, -chamberHeight * 0.64, chamberLength * 1.64, chamberHeight * 1.28, chamberHeight * 0.54);
+        ctx.fillStyle = color.core;
+        ctx.shadowColor = color.glow;
+        ctx.shadowBlur = chamberHeight * 1.1;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.beginPath();
+        ctx.ellipse(-chamberLength * 0.16, -chamberHeight * 0.3, chamberLength * 0.5, chamberHeight * 0.19, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
         ctx.fill();
         ctx.restore();
       }
     }
 
+    // 菌丝里存着多少能量：数字直接标在管身中部，切断时这部分会退回两端。
+    if (link.team === 'friendly' && link.state !== 'cutting' && link.state !== 'retracting' && link.length >= 3) {
+      const middle = tentaclePoint(from, to, link.from, link.to, progress * 0.46, time);
+      const label = String(Math.round(link.length));
+      const fontSize = Math.max(10, this.scale * 0.0195);
+      ctx.font = `700 ${fontSize}px Arial, "Microsoft YaHei", sans-serif`;
+      const glyph = fontSize * 0.4;
+      const gap = fontSize * 0.26;
+      const textWidth = ctx.measureText(label).width;
+      const padX = fontSize * 0.44;
+      const padY = fontSize * 0.34;
+      const contentWidth = glyph + gap + textWidth;
+      const pillWidth = contentWidth + padX * 2;
+      const pillHeight = fontSize + padY * 2;
+      const pillX = middle.x * this.cssWidth;
+      const pillY = middle.y * this.cssHeight;
+      ctx.beginPath();
+      ctx.roundRect(pillX - pillWidth / 2, pillY - pillHeight / 2, pillWidth, pillHeight, pillHeight * 0.44);
+      ctx.fillStyle = 'rgba(6, 20, 14, 0.82)';
+      ctx.fill();
+      ctx.strokeStyle = `${color.light}99`;
+      ctx.lineWidth = Math.max(1, fontSize * 0.09);
+      ctx.stroke();
+      // 小菱形代表能量，避免光看数字不知道是什么。
+      const glyphX = pillX - contentWidth / 2 + glyph / 2;
+      ctx.beginPath();
+      ctx.moveTo(glyphX, pillY - glyph * 0.62);
+      ctx.lineTo(glyphX + glyph * 0.52, pillY);
+      ctx.lineTo(glyphX, pillY + glyph * 0.62);
+      ctx.lineTo(glyphX - glyph * 0.52, pillY);
+      ctx.closePath();
+      ctx.fillStyle = color.light;
+      ctx.fill();
+      ctx.fillStyle = color.light;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, glyphX + glyph * 0.5 + gap, pillY + fontSize * 0.05);
+    }
+
     const arrowT = 0.77 * progress;
-    const arrow = pointAt(arrowT);
-    const px = arrow.x;
-    const py = arrow.y;
+    const arrow = tentaclePoint(from, to, link.from, link.to, arrowT, time);
+    const px = arrow.x * this.cssWidth;
+    const py = arrow.y * this.cssHeight;
     const angle = Math.atan2(by - ay, bx - ax);
     if (link.state === 'connected') {
       ctx.translate(px, py);
@@ -266,15 +344,50 @@ export class Renderer {
       ctx.fill();
     }
     if (link.state === 'clashing') {
-      const clash = pointAt(progress);
+      const clash = tentaclePoint(from, to, link.from, link.to, progress, time);
       ctx.shadowColor = '#fff9bf';
       ctx.shadowBlur = this.scale * 0.04;
       ctx.fillStyle = '#fff5ae';
       ctx.beginPath();
-      ctx.arc(clash.x, clash.y, this.scale * 0.012, 0, Math.PI * 2);
+      ctx.arc(clash.x * this.cssWidth, clash.y * this.cssHeight, this.scale * 0.012, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
+  }
+
+  // 松手前就能看到这一笔会切断哪几条菌丝：命中目标描上金色虚线。
+  private drawCutPreview(game: Game, time: number): void {
+    // 只检查新画出来的那几段，整条路径不必每帧重算。
+    if (this.gesturePath.length < this.previewChecked) {
+      this.previewHits.clear();
+      this.previewChecked = 0;
+    }
+    for (let index = Math.max(1, this.previewChecked); index < this.gesturePath.length; index += 1) {
+      for (const id of game.cutTargets([this.gesturePath[index - 1], this.gesturePath[index]])) {
+        this.previewHits.add(id);
+      }
+    }
+    this.previewChecked = Math.max(this.previewChecked, this.gesturePath.length);
+    const ctx = this.context;
+    for (const id of this.previewHits) {
+      const link = game.tentacles.find(item => item.id === id);
+      if (!link) continue;
+      const from = game.nodeById(link.from);
+      const to = game.nodeById(link.to);
+      if (!from || !to) continue;
+      ctx.save();
+      ctx.strokeStyle = '#fff3a0';
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = this.scale * 0.03;
+      ctx.shadowColor = '#fff0a0';
+      ctx.shadowBlur = this.scale * 0.03;
+      ctx.setLineDash([this.scale * 0.02, this.scale * 0.018]);
+      ctx.lineDashOffset = -time * this.scale * 0.08;
+      ctx.lineCap = 'round';
+      this.traceTentacle(link, from, to, 0, this.visibleProgress(link), time);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private drawUnit(unit: Game['units'][number], game: Game): void {
@@ -282,25 +395,50 @@ export class Renderer {
     const color = COLORS[unit.team];
     let x = unit.x * this.cssWidth;
     let y = unit.y * this.cssHeight;
+    let tailX = x;
+    let tailY = y;
+    let routed = false;
     if (unit.routeId !== undefined) {
       const route = game.tentacles.find(link => link.id === unit.routeId);
       const from = route && game.nodeById(route.from);
       const to = route && game.nodeById(route.to);
       if (route && from && to) {
-        const routeProgress = (unit.routeStart ?? 0) + ((unit.routeEnd ?? 1) - (unit.routeStart ?? 0)) * Math.min(1, unit.progress);
-        const point = tentaclePoint(from, to, route.from, route.to, routeProgress, game.elapsed);
-        x = point.x * this.cssWidth;
-        y = point.y * this.cssHeight;
+        const routeStart = unit.routeStart ?? 0;
+        const routeEnd = unit.routeEnd ?? 1;
+        const at = (progress: number): Point => {
+          const routeProgress = routeStart + (routeEnd - routeStart) * Math.min(1, Math.max(0, progress));
+          const point = tentaclePoint(from, to, route.from, route.to, routeProgress, game.elapsed);
+          return { x: point.x * this.cssWidth, y: point.y * this.cssHeight };
+        };
+        const head = at(unit.progress);
+        const tail = at(unit.progress - 0.06);
+        x = head.x;
+        y = head.y;
+        tailX = tail.x;
+        tailY = tail.y;
+        routed = true;
       }
     }
-    const radius = this.scale * 0.0065 * Math.max(0.58, Math.min(1, unit.strength));
+    const radius = this.scale * 0.007 * Math.max(0.58, Math.min(1, unit.strength));
     ctx.save();
+    // 拖着一点尾迹，看得出能量在管子里流动，而不是静止的珠子。
+    if (routed && Math.hypot(x - tailX, y - tailY) > radius * 0.6) {
+      ctx.strokeStyle = color.light;
+      ctx.globalAlpha = 0.42;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = radius * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
     ctx.shadowColor = color.glow;
     ctx.shadowBlur = radius * 3.5;
     const body = ctx.createRadialGradient(x - radius * 0.32, y - radius * 0.35, radius * 0.12, x, y, radius);
     body.addColorStop(0, '#ffffff');
-    body.addColorStop(0.38, color.light);
-    body.addColorStop(1, color.core);
+    body.addColorStop(0.45, '#f0fff2');
+    body.addColorStop(1, color.light);
     ctx.fillStyle = body;
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
