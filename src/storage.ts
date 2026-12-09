@@ -1,30 +1,15 @@
 import { DEFAULT_SAVE, normalizeSave, type SaveData } from './save-data';
 import { readBoundSave } from './progress-db';
+import { deviceId } from './device';
 
 export type { SaveData, Settings } from './save-data';
+export { deviceTag } from './device';
 
-const DEVICE_KEY = 'microbe-defense-device-id';
 const LEGACY_KEY = 'microbe-defense-save-v1';
 const DEVICE_SAVE_PREFIX = 'microbe-defense-save-v2:';
 
-function deviceId(): string {
-  let deviceId = localStorage.getItem(DEVICE_KEY);
-  if (!deviceId) {
-    deviceId = typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    localStorage.setItem(DEVICE_KEY, deviceId);
-  }
-  return deviceId;
-}
-
 function deviceSaveKey(): string {
   return `${DEVICE_SAVE_PREFIX}${deviceId()}`;
-}
-
-// 设备指纹短码：用于界面展示"本机身份"，方便用户确认当前设备存档。
-export function deviceTag(): string {
-  return deviceId().replace(/[^a-z0-9]/gi, '').slice(0, 6).toUpperCase();
 }
 
 export function loadSave(): SaveData {

@@ -100,8 +100,12 @@ export class Game {
     while (node.tier > 0 && node.strength < downgrade[node.tier - 1]) node.tier -= 1;
   }
 
+  // 能量决定触手上限：<10 一条，10-49 两条，50-99 三条，100+ 四条。
   maxTentacles(node: GameNode): number {
-    return [1, 2, 2, 2, 3, 3][node.tier] ?? 1;
+    if (node.strength >= 100) return 4;
+    if (node.strength >= 50) return 3;
+    if (node.strength >= 10) return 2;
+    return 1;
   }
 
   usedTentacles(nodeId: string): number {

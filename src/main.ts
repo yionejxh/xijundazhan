@@ -60,6 +60,7 @@ const screens = new Screens(levels, data, {
     persist(data);
     game.load(levels[index]);
     renderer.dragPoint = null;
+    input.cancelGesture();
     screens.hide();
   },
   // 读取进度/导入存档码后统一刷新设置与关卡数据。

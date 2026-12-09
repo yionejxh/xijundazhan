@@ -3,7 +3,7 @@ import type { LevelDefinition } from './types';
 import type { SaveData } from './storage';
 import { deviceTag } from './storage';
 import {
-  activeUserName, decodeProgressCode, encodeProgressCode, fetchProgress, normalizeUserName, saveProgress,
+  activeUserName, decodeProgressCode, encodeProgressCode, fetchProgress, normalizeUserName, probeProgress, saveProgress,
 } from './progress-db';
 import { campaignChapters } from './campaign';
 
@@ -74,7 +74,8 @@ export class Screens {
       </header>
       <div class="progress-scroll">
         <p class="progress-note">每台设备自动保存自己的进度。输入名字首字母（如 <strong>jxh</strong>）把当前进度存入进度数据库，
-          换设备后输入同一名字即可读取。服务器不可用时，也可以用存档码迁移。</p>
+          换设备后输入同一名字即可读取。名字先到先得：已被其他设备占用的名字会被拒绝写入，不会覆盖别人的进度；
+          服务器不可用时，也可以用存档码迁移。</p>
         <form class="progress-form">
           <label for="progress-name">用户名（首字母）</label>
           <input id="progress-name" maxlength="12" autocomplete="off" spellcheck="false" placeholder="例如 jxh" value="${name}" />
@@ -113,9 +114,26 @@ export class Screens {
       input.value = normalized;
       if (action === 'save') {
         setStatus('正在写入进度数据库…');
-        const entry = await saveProgress(normalized, this.data);
+        let outcome = await saveProgress(normalized, this.data);
+        // 名字已被其他设备占用：先确认是不是自己的存档，避免误覆盖别人。
+        if (outcome.occupiedBy) {
+          const takeover = window.confirm(
+            `用户名「${normalized}」已被设备 ${outcome.occupiedBy} 占用。\n\n`
+            + `如果那是你自己的存档，可以覆盖接管；否则请换一个名字（例如 ${normalized}2）。`,
+          );
+          if (!takeover) {
+            setStatus(`用户名「${normalized}」已被设备 ${outcome.occupiedBy} 占用，换一个名字再保存（例如 ${normalized}2）。`, 'warn');
+            return;
+          }
+          outcome = await saveProgress(normalized, this.data, true);
+        }
+        const entry = outcome.entry;
+        if (!entry) {
+          setStatus('保存失败，请稍后重试。', 'warn');
+          return;
+        }
         setStatus(entry.mode === 'server'
-          ? `已保存到进度数据库：${normalized}（换设备输入该名字即可读取）。`
+          ? `已保存到进度数据库：${normalized}（已绑定本机，换设备输入该名字即可读取）。`
           : `已保存到本机镜像：${normalized}。服务器未连接，换设备请用下方存档码迁移。`, entry.mode === 'server' ? 'ok' : 'warn');
       } else {
         setStatus('正在读取进度…');
@@ -131,6 +149,22 @@ export class Screens {
           : `已从本机镜像读取 ${normalized} 的进度（服务器未连接）。`, 'ok');
       }
     };
+
+    // 输入框失焦时先查名字归属，让"这个名字能不能用"在保存前就清楚。
+    input.addEventListener('blur', () => {
+      const normalized = normalizeUserName(input.value);
+      if (!normalized) return;
+      void probeProgress(normalized).then(probe => {
+        if (!probe) return;
+        if (!probe.exists) {
+          setStatus(`名字「${normalized}」未被占用，保存后会绑定到本机。`, 'ok');
+        } else if (probe.ownerTag && probe.ownerTag !== deviceTag()) {
+          setStatus(`名字「${normalized}」已被设备 ${probe.ownerTag} 占用，保存会被拒绝，请换一个名字。`, 'warn');
+        } else {
+          setStatus(`名字「${normalized}」已绑定本机，保存会更新该进度。`, 'info');
+        }
+      });
+    });
 
     this.layer.querySelector('[data-action="back"]')?.addEventListener('click', () => this.showStart());
     this.layer.querySelector('.progress-form')?.addEventListener('submit', event => {

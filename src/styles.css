@@ -42,7 +42,7 @@ button.large { min-height: 48px; padding: 12px 24px; }
 
 .screen-layer { position: fixed; inset: 0; z-index: 10; overflow: auto; background: radial-gradient(ellipse at 12% 20%, #174b3e 0, transparent 38%), radial-gradient(ellipse at 85% 78%, #39315f 0, transparent 36%), radial-gradient(ellipse at 52% 42%, #1a3039 0, #0b1823 58%, #07101a 100%); animation: fade .22s ease both; }
 .screen-layer::before { position: fixed; inset: 0; content: ""; opacity: .33; pointer-events: none; background-image: radial-gradient(circle at 12% 17%, #b0e1ff7a 0 1px, transparent 2px), radial-gradient(circle at 86% 23%, #87d9aa70 0 1px, transparent 2px), radial-gradient(circle at 68% 78%, #c090ff70 0 1px, transparent 2px), radial-gradient(circle at 29% 72%, #86e9c270 0 1px, transparent 2px); }
-.screen-layer.closing { opacity: 0; transition: opacity .15s ease; }
+.screen-layer.closing { opacity: 0; transition: opacity .15s ease; pointer-events: none; }
 .screen { position: relative; width: min(100%, 1060px); min-height: 100%; margin: auto; padding: max(28px, env(safe-area-inset-top)) max(28px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left)); }
 .start-screen { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 7vw; }
 .title-emblem { position: relative; width: min(100%, 420px); aspect-ratio: 1.15; justify-self: center; filter: drop-shadow(0 15px 40px #0009); }

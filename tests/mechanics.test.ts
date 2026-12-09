@@ -17,12 +17,12 @@ const level: LevelDefinition = {
   ],
 };
 
-describe('触手上限跟随菌球等级', () => {
-  it('低等级只能伸出 1 条触手，能量升级后上限提升', () => {
+describe('触手上限跟随能量阈值', () => {
+  it('低于 10 只能伸出 1 条，达到 10 提升到 2 条', () => {
     const game = new Game({
       ...level,
       nodes: [
-        { id: 'a', x: 0.2, y: 0.3, team: 'friendly', strength: 10 },
+        { id: 'a', x: 0.2, y: 0.3, team: 'friendly', strength: 8 },
         { id: 'b', x: 0.4, y: 0.3, team: 'enemy', strength: 40 },
         { id: 'c', x: 0.2, y: 0.7, team: 'enemy', strength: 40 },
       ],
@@ -33,10 +33,26 @@ describe('触手上限跟随菌球等级', () => {
     expect(game.connect('a', 'c')).toBe(false);
     expect(game.usedTentacles('a')).toBe(1);
 
-    source.strength = 45;
-    game.update(1 / 60);
+    source.strength = 12;
     expect(game.maxTentacles(source)).toBe(2);
     expect(game.connect('a', 'c')).toBe(true);
+  });
+
+  it('50 与 100 分别放开到 3 条和 4 条', () => {
+    const game = new Game(level);
+    const source = game.nodeById('a')!;
+    source.strength = 9;
+    expect(game.maxTentacles(source)).toBe(1);
+    source.strength = 10;
+    expect(game.maxTentacles(source)).toBe(2);
+    source.strength = 49;
+    expect(game.maxTentacles(source)).toBe(2);
+    source.strength = 50;
+    expect(game.maxTentacles(source)).toBe(3);
+    source.strength = 99;
+    expect(game.maxTentacles(source)).toBe(3);
+    source.strength = 100;
+    expect(game.maxTentacles(source)).toBe(4);
   });
 });
 

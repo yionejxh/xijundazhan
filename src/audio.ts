@@ -8,11 +8,9 @@ interface MusicSection {
   root: number;
   scale: readonly number[];
   chords: readonly (readonly number[])[];
-  arp: readonly number[];
-  pad: Wave;
+  melody: readonly number[];
   lead: Wave;
   brightness: number;
-  current: number;
 }
 
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -25,43 +23,44 @@ const BARS_PER_SECTION = 4;
 const STEPS_PER_SECTION = STEPS_PER_BAR * BARS_PER_SECTION;
 const TENSE_SECTION = 3;
 
-// 六段轻快配乐：全部大调系，跳跃的琶音 + 弹跳低音 + 轻打击，随战况加密而不变阴森。
+// 六段轻快配乐：马林巴式短拨奏 + 木鱼低音 + 沙锤，全部是短音，
+// 不留任何拖长的持续音（长音会显得阴森），靠密度和音区变化表现战况。
 const SECTIONS: MusicSection[] = [
   {
-    name: '孢子晨光', stepMs: 168, root: 261.63, scale: MAJOR,
-    chords: [[0, 2, 4], [4, 6, 8], [5, 7, 9], [3, 5, 7]],
-    arp: [0, 2, 4, 2, 5, 4, 2, 4, 0, 2, 4, 7, 5, 4, 2, -1],
-    pad: 'triangle', lead: 'triangle', brightness: 0.78, current: 0.2,
+    name: '晨间培养皿', stepMs: 122, root: 261.63, scale: MAJOR,
+    chords: [[0, 2, 4], [4, 6, 1], [5, 0, 2], [3, 5, 0]],
+    melody: [0, 2, 4, 2, 4, 2, 0, 2, 0, 2, 4, 5, 4, 2, 1, -1],
+    lead: 'triangle', brightness: 0.8,
   },
   {
-    name: '菌丝蹦跳', stepMs: 150, root: 220, scale: MAJOR_PENTA,
-    chords: [[0, 2, 4], [3, 0, 2], [4, 1, 3], [0, 2, 4]],
-    arp: [0, 2, 4, 2, 0, 2, 4, 2, 0, 3, 5, 3, 4, 2, 0, -1],
-    pad: 'triangle', lead: 'triangle', brightness: 0.9, current: 0.28,
+    name: '孢子快递', stepMs: 112, root: 349.23, scale: MAJOR_PENTA,
+    chords: [[0, 2, 4], [3, 5, 0], [4, 6, 1], [0, 2, 4]],
+    melody: [0, 4, 2, 4, 0, 4, 5, 4, 2, 4, 2, 0, 4, 2, 0, -1],
+    lead: 'triangle', brightness: 0.95,
   },
   {
-    name: '气泡圆舞', stepMs: 182, root: 174.61, scale: MAJOR,
+    name: '气泡实验室', stepMs: 132, root: 392, scale: MAJOR,
     chords: [[0, 2, 4], [5, 0, 2], [3, 5, 0], [4, 6, 1]],
-    arp: [0, 4, 2, 5, 4, 2, 0, 2, 4, 7, 5, 4, 2, 0, 2, -1],
-    pad: 'sine', lead: 'sine', brightness: 0.62, current: 0.32,
+    melody: [0, 2, 4, 5, 4, 2, 0, 2, 5, 4, 2, 4, 2, 0, -1, -1],
+    lead: 'sine', brightness: 0.7,
   },
   {
-    name: '冲锋号角', stepMs: 143, root: 293.66, scale: MIXOLYDIAN,
-    chords: [[0, 2, 4], [4, 6, 8], [5, 7, 9], [3, 5, 7]],
-    arp: [0, 2, 4, 6, 4, 2, 4, 6, 0, 2, 4, 7, 6, 4, 2, -1],
-    pad: 'triangle', lead: 'triangle', brightness: 1, current: 0.4,
+    name: '冲锋菌线', stepMs: 104, root: 293.66, scale: MIXOLYDIAN,
+    chords: [[0, 2, 4], [4, 6, 1], [0, 2, 4], [3, 5, 0]],
+    melody: [0, 2, 4, 6, 4, 2, 0, 2, 0, 4, 2, 6, 4, 2, 4, -1],
+    lead: 'triangle', brightness: 1,
   },
   {
-    name: '共生花园', stepMs: 176, root: 220, scale: LYDIAN,
-    chords: [[0, 2, 4], [4, 6, 8], [3, 5, 7], [5, 7, 9]],
-    arp: [0, 2, 4, 7, 4, 2, 4, 7, 2, 4, 6, 4, 2, 4, 0, -1],
-    pad: 'sine', lead: 'sine', brightness: 0.85, current: 0.3,
+    name: '共生花园', stepMs: 126, root: 220, scale: LYDIAN,
+    chords: [[0, 2, 4], [4, 6, 1], [3, 5, 0], [5, 0, 2]],
+    melody: [0, 4, 5, 4, 2, 0, 2, 4, 0, 4, 5, 7, 4, 2, 0, -1],
+    lead: 'sine', brightness: 0.85,
   },
   {
-    name: '微光巡航', stepMs: 160, root: 246.94, scale: MAJOR,
-    chords: [[0, 2, 4], [3, 5, 7], [4, 6, 8], [0, 2, 4]],
-    arp: [0, 2, 4, 2, 5, 4, 2, 4, 0, 2, 4, 7, 4, 2, 5, -1],
-    pad: 'triangle', lead: 'triangle', brightness: 0.88, current: 0.26,
+    name: '微光巡航', stepMs: 118, root: 329.63, scale: MAJOR,
+    chords: [[0, 2, 4], [3, 5, 0], [0, 2, 4], [4, 6, 1]],
+    melody: [0, 2, 5, 4, 2, 0, 4, 2, 0, 2, 4, 7, 5, 4, 2, -1],
+    lead: 'triangle', brightness: 0.9,
   },
 ];
 
@@ -183,11 +182,11 @@ export class AudioManager {
 
     // 短延迟轻混响：保持轻快通透，不做幽深空间。
     const echo = context.createDelay(1.2);
-    echo.delayTime.value = 0.22;
+    echo.delayTime.value = 0.15;
     const feedback = context.createGain();
-    feedback.gain.value = 0.18;
+    feedback.gain.value = 0.12;
     const wet = context.createGain();
-    wet.gain.value = 0.26;
+    wet.gain.value = 0.2;
     echo.connect(feedback);
     feedback.connect(echo);
     echo.connect(wet);
@@ -246,73 +245,54 @@ export class AudioManager {
     const step = stepInSection % STEPS_PER_BAR;
     const chord = section.chords[bar];
     const chordRoot = degreeToSemitone(section.scale, chord[0]);
-    const barSeconds = STEPS_PER_BAR * section.stepMs / 1000;
 
-    // 每小节起始：温暖铺底和声，像晨光里轻轻展开的菌膜。
-    if (step === 0) {
-      chord.forEach((degree, index) => {
-        this.musicVoice(
-          semitone(section.root, degreeToSemitone(section.scale, degree) + 12),
-          barSeconds * 0.94,
-          0.024 + intensity * 0.01,
-          {
-            type: section.pad, attack: 0.32, detune: (index - 1) * 4, echo: 0.3,
-            filter: section.pad === 'sine' ? undefined : 1600 + section.brightness * 2200,
-          },
-        );
-      });
-      this.musicVoice(semitone(section.root, chordRoot), barSeconds * 1.02, 0.026 + intensity * 0.01,
-        { type: 'sine', attack: 0.5, echo: 0.12 });
+    // 低音木鱼：只在节奏点上跳一下，短到听不出拖尾。
+    if (step === 0 || step === 8) {
+      this.musicVoice(semitone(section.root, chordRoot - 12), 0.16, 0.05 + intensity * 0.018,
+        { type: 'triangle', attack: 0.004, echo: 0.05, filter: 420 + section.brightness * 240 });
+    } else if (step === 12) {
+      this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[0] + 4) - 12),
+        0.12, 0.034 + intensity * 0.014,
+        { type: 'triangle', attack: 0.003, echo: 0.05, filter: 460 + section.brightness * 240 });
     }
 
-    // 弹跳低音：根音与五度交替，像菌丝在培养液里一跳一跳。
-    if (step % 4 === 0) {
-      const bounce = step % 8 === 0 ? chordRoot : degreeToSemitone(section.scale, chord[0] + 4);
-      this.musicVoice(semitone(section.root, bounce - 12), 0.26, 0.055 + intensity * 0.022,
-        { type: 'triangle', attack: 0.008, echo: 0.1, slide: 8 });
-    }
-    if (intensity > 0.55 && step % 8 === 6) {
-      this.musicVoice(semitone(section.root, chordRoot - 12), 0.2, 0.026,
-        { type: 'sine', attack: 0.008, echo: 0.08 });
-    }
-
-    // 明亮拨弦琶音，带确定性留白；战况越紧弹得越密。
-    const arpDegree = section.arp[step];
+    // 主旋律：马林巴拨奏，0.2 秒内衰减完；战况越紧弹得越密。
+    const melodyDegree = section.melody[step];
     const gate = this.rand(this.musicStep * 1.37 + this.sectionIndex * 17.3);
-    if (arpDegree >= 0 && gate < 0.72 + intensity * 0.26) {
-      const frequency = semitone(section.root, degreeToSemitone(section.scale, chord[0] + arpDegree) + 12);
-      this.musicVoice(frequency, 0.2 + section.stepMs / 1000 * 0.35, 0.03 + section.brightness * 0.016,
-        { type: section.lead, attack: 0.005, echo: 0.26, detune: this.rand(this.musicStep + 3) * 4 - 2 });
+    if (melodyDegree >= 0 && gate < 0.76 + intensity * 0.22) {
+      const frequency = semitone(section.root, degreeToSemitone(section.scale, chord[0] + melodyDegree) + 12);
+      this.musicVoice(frequency, 0.2, 0.03 + section.brightness * 0.016,
+        {
+          type: section.lead, attack: 0.003, echo: 0.18,
+          filter: 2200 + section.brightness * 2600,
+          detune: this.rand(this.musicStep + 3) * 3 - 1.5,
+        });
       if (gate > 0.94) {
-        this.musicVoice(frequency * 2, 0.16, 0.011, { type: 'sine', attack: 0.004, echo: 0.42 });
+        this.musicVoice(frequency * 2, 0.16, 0.01, { type: 'sine', attack: 0.003, echo: 0.3 });
       }
     }
 
-    if (step === 11 && this.rand(this.musicStep * 2.11) < 0.3 + section.brightness * 0.5) {
-      this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[2] + 7) + 24), 0.55, 0.011,
-        { type: 'sine', attack: 0.015, echo: 0.6 });
+    // 钟琴点缀：偶尔一响，依然在 0.26 秒内衰减干净。
+    if ((step === 6 || step === 14) && this.rand(this.musicStep * 2.11) < 0.34 + section.brightness * 0.42) {
+      this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[2] + 7) + 24), 0.26, 0.01,
+        { type: 'sine', attack: 0.004, echo: 0.35 });
     }
 
-    // 轻快打击：一三拍软底鼓，反拍沙锤，高压时加一点掌声。
+    // 打击：软底鼓 + 沙锤，全部是极短脉冲。
     if (step === 0 || step === 8) {
-      this.musicVoice(118, 0.13, 0.048 + intensity * 0.016,
-        { type: 'sine', attack: 0.004, echo: 0 });
+      this.musicVoice(104, 0.1, 0.042 + intensity * 0.014, { type: 'sine', attack: 0.002, echo: 0, slide: -38 });
     }
     if (step % 4 === 2) {
-      this.noiseVoice(0.045, 0.008 + intensity * 0.005, 6200 + section.brightness * 900, 0, 0.003, 0.06);
+      this.noiseVoice(0.04, 0.006 + intensity * 0.004, 5200 + section.brightness * 1200, 0, 0.002, 0.05);
     }
-    if (intensity > 0.62 && step === 12) {
-      this.noiseVoice(0.07, 0.011, 3200, 0, 0.004, 0.08);
+    if (intensity > 0.58 && (step === 4 || step === 12)) {
+      this.noiseVoice(0.055, 0.008, 2800, 0, 0.003, 0.06);
     }
 
-    // 高压时叠加的是更亮的对位旋律，而不是摩擦噪音。
-    if (intensity > 0.66 && step === 14) {
-      this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[2] + 2) + 24), 0.3, 0.013,
-        { type: 'triangle', attack: 0.01, echo: 0.32 });
-    }
-    if (intensity > 0.82 && step % 8 === 4) {
-      this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[0] + 7) + 24), 0.16, 0.011,
-        { type: 'sine', attack: 0.005, echo: 0.32 });
+    // 高压时加的是更亮的短对位句，而不是低频轰鸣。
+    if (intensity > 0.68 && (step === 7 || step === 15)) {
+      this.musicVoice(semitone(section.root, degreeToSemitone(section.scale, chord[2] + 2) + 24), 0.15, 0.012,
+        { type: 'triangle', attack: 0.004, echo: 0.26 });
     }
 
     this.musicStep += 1;

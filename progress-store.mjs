@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const NAME_PATTERN = /^[a-z0-9]{1,12}$/;
+const DEVICE_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
 const MAX_BODY = 64 * 1024;
 
 function clampInt(value, fallback, min, max) {
@@ -29,7 +30,20 @@ function sanitizeSave(input) {
   };
 }
 
+// 设备短码只用于展示，和前端 deviceTag() 保持同一算法。
+function ownerTag(owner) {
+  return typeof owner === 'string' ? owner.replace(/[^a-z0-9]/gi, '').slice(0, 6).toUpperCase() : null;
+}
+
+function occupiedError(owner) {
+  const error = new Error('occupied');
+  error.code = 'occupied';
+  error.owner = owner;
+  return error;
+}
+
 // 进度数据库：progress-db.json，按用户名（首字母）存放每个玩家的存档。
+// 用户名先到先得：首次写入会把名字绑定到该设备，其他设备再写会被拒绝，避免覆盖别人的进度。
 export function createProgressStore(filePath) {
   let queue = Promise.resolve();
 
@@ -47,23 +61,31 @@ export function createProgressStore(filePath) {
     const all = await readAll();
     const entry = all[name];
     if (!entry || typeof entry !== 'object') return null;
-    return { data: sanitizeSave(entry.data), updatedAt: Number(entry.updatedAt) || 0 };
+    const owner = typeof entry.owner === 'string' ? entry.owner : null;
+    return { data: sanitizeSave(entry.data), updatedAt: Number(entry.updatedAt) || 0, owner, ownerTag: ownerTag(owner) };
   }
 
-  async function writeEntry(name, data) {
-    if (!NAME_PATTERN.test(name)) throw new Error('invalid name');
-    const entry = { data: sanitizeSave(data), updatedAt: Date.now() };
-    // 串行写入，避免并发请求互相覆盖；先写临时文件再原子替换。
-    queue = queue.then(async () => {
+  async function writeEntry(name, data, device, takeover = false) {
+    if (!NAME_PATTERN.test(name)) throw Object.assign(new Error('invalid name'), { code: 'invalid' });
+    if (!DEVICE_PATTERN.test(device)) throw Object.assign(new Error('invalid device'), { code: 'invalid' });
+
+    const job = queue.then(async () => {
       const all = await readAll();
+      const existing = all[name] && typeof all[name] === 'object' ? all[name] : null;
+      const owner = existing && typeof existing.owner === 'string' ? existing.owner : null;
+      // 已被其他设备占用且没有明确接管：拒绝，绝不动别人的数据。
+      if (owner && owner !== device && !takeover) throw occupiedError(owner);
+      const entry = { data: sanitizeSave(data), updatedAt: Date.now(), owner: device };
       all[name] = entry;
       await mkdir(path.dirname(filePath), { recursive: true });
       const temporary = `${filePath}.tmp`;
       await writeFile(temporary, `${JSON.stringify(all, null, 2)}\n`, 'utf8');
       await rename(temporary, filePath);
+      return { data: entry.data, updatedAt: entry.updatedAt, owner, ownerTag: ownerTag(device) };
     });
-    await queue;
-    return entry;
+    // 队列即使失败也要继续可用，否则一次冲突会让后续写入全部卡死。
+    queue = job.then(() => undefined, () => undefined);
+    return job;
   }
 
   return { readEntry, writeEntry };
@@ -131,9 +153,13 @@ export function createProgressMiddleware(filePath) {
           sendJson(response, 400, { error: '用户名需为 1-12 位字母或数字' });
           return true;
         }
-        const entry = await store.writeEntry(name, body.data);
+        const entry = await store.writeEntry(name, body.data, String(body.device ?? ''), body.takeover === true);
         sendJson(response, 200, { name, ...entry });
       } catch (error) {
+        if (error?.code === 'occupied') {
+          sendJson(response, 409, { error: 'occupied', ownerTag: ownerTag(error.owner) });
+          return true;
+        }
         sendJson(response, 400, { error: String(error?.message ?? 'bad request') });
       }
       return true;

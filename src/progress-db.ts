@@ -1,4 +1,5 @@
 import { normalizeSave, type SaveData } from './save-data';
+import { deviceId } from './device';
 
 const ACTIVE_USER_KEY = 'microbe-defense-active-user';
 const USER_SAVE_PREFIX = 'microbe-defense-user:';
@@ -15,9 +16,21 @@ export interface ProgressEntry {
   mode: ProgressMode;
 }
 
+export interface SaveOutcome {
+  entry: ProgressEntry | null;
+  /** 用户名已被其他设备占用时的设备短码，用于提示玩家换名或确认接管。 */
+  occupiedBy?: string;
+  mode: ProgressMode;
+}
+
 interface Envelope {
   data: SaveData;
   updatedAt: number;
+}
+
+interface ApiResponse {
+  status: number;
+  payload: Record<string, unknown>;
 }
 
 export function normalizeUserName(raw: string): string | null {
@@ -71,12 +84,16 @@ export function localProgress(name: string): ProgressEntry | null {
   return envelope ? { name, data: envelope.data, updatedAt: envelope.updatedAt, mode: 'local' } : null;
 }
 
-async function request(path: string, init?: RequestInit): Promise<Response | null> {
+async function request(path: string, init?: RequestInit): Promise<ApiResponse | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 4000);
   try {
     const response = await fetch(path, { ...init, signal: controller.signal });
-    return response.ok ? response : null;
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = await response.json() as Record<string, unknown>;
+    } catch { /* 非 JSON 响应按空处理 */ }
+    return { status: response.status, payload };
   } catch {
     return null;
   } finally {
@@ -84,41 +101,56 @@ async function request(path: string, init?: RequestInit): Promise<Response | nul
   }
 }
 
-// 保存：先写本机镜像，再尽力写入服务器上的 progress-db.json。
-export async function saveProgress(name: string, data: SaveData): Promise<ProgressEntry> {
-  const entry: ProgressEntry = { name, data, updatedAt: Date.now(), mode: 'local' };
-  writeEnvelope(name, data, entry.updatedAt);
-  bindUser(name);
+// 保存：服务器写库成功才绑定用户名；被其他设备占用时原样返回冲突，绝不覆盖。
+export async function saveProgress(name: string, data: SaveData, takeover = false): Promise<SaveOutcome> {
   const response = await request(API_PATH, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, data }),
+    body: JSON.stringify({ name, data, device: deviceId(), takeover }),
   });
-  if (response) {
-    try {
-      const payload = await response.json() as { updatedAt?: number };
-      if (Number.isFinite(payload.updatedAt)) entry.updatedAt = Number(payload.updatedAt);
-      entry.mode = 'server';
-      writeEnvelope(name, data, entry.updatedAt);
-    } catch { /* 保持本机结果 */ }
+
+  if (response?.status === 409) {
+    const ownerTag = response.payload.ownerTag;
+    return { entry: null, mode: 'server', occupiedBy: typeof ownerTag === 'string' ? ownerTag : '其他设备' };
   }
-  return entry;
+  if (response?.status === 200) {
+    const stamp = Number(response.payload.updatedAt);
+    const updatedAt = Number.isFinite(stamp) ? stamp : Date.now();
+    writeEnvelope(name, data, updatedAt);
+    bindUser(name);
+    return { entry: { name, data, updatedAt, mode: 'server' }, mode: 'server' };
+  }
+  // 服务器不可用（静态托管 / 离线）：写本机镜像，跨设备改用存档码。
+  const updatedAt = Date.now();
+  writeEnvelope(name, data, updatedAt);
+  bindUser(name);
+  return { entry: { name, data, updatedAt, mode: 'local' }, mode: 'local' };
 }
 
 // 读取：优先服务器数据库，服务器不可用时回退到本机镜像。
 export async function fetchProgress(name: string): Promise<ProgressEntry | null> {
   const response = await request(`${API_PATH}?name=${encodeURIComponent(name)}`);
-  if (response) {
-    try {
-      const payload = await response.json() as { data?: unknown; updatedAt?: number };
-      const data = normalizeSave(payload.data);
-      const updatedAt = Number.isFinite(payload.updatedAt) ? Number(payload.updatedAt) : Date.now();
-      writeEnvelope(name, data, updatedAt);
-      bindUser(name);
-      return { name, data, updatedAt, mode: 'server' };
-    } catch { /* 落到本机镜像 */ }
+  if (response?.status === 200) {
+    const data = normalizeSave(response.payload.data);
+    const stamp = Number(response.payload.updatedAt);
+    const updatedAt = Number.isFinite(stamp) ? stamp : Date.now();
+    writeEnvelope(name, data, updatedAt);
+    bindUser(name);
+    return { name, data, updatedAt, mode: 'server' };
   }
   return localProgress(name);
+}
+
+// 查询用户名是否已被占用，用于输入时的即时提示。
+export async function probeProgress(name: string): Promise<{ exists: boolean; ownerTag: string | null } | null> {
+  const response = await request(`${API_PATH}?name=${encodeURIComponent(name)}`);
+  if (!response) return null;
+  if (response.status === 404) return { exists: false, ownerTag: null };
+  if (response.status === 200) {
+    const ownerTag = response.payload.ownerTag;
+    return { exists: true, ownerTag: typeof ownerTag === 'string' ? ownerTag : null };
+  }
+  return null;
 }
 
 // 存档码：服务器不可用时，跨设备迁移的最后一道保险。
