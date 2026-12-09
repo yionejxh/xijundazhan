@@ -1,0 +1,13 @@
+node_modules
+dist
+.DS_Store
+
+# 本机工具配置
+.claude/
+.codebuddy/
+.workbuddy/
+*.log
+
+# 进度数据库临时文件与本地测试产物
+progress-db.json.tmp
+qa-*

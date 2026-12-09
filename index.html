@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#080d16" />
+    <meta name="description" content="细菌大战：连接菌球、切断菌丝、夺取敌方菌落。" />
+    <title>细菌大战</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='24' fill='%2373ef6b'/><circle cx='32' cy='32' r='11' fill='%23138744'/></svg>" />
+  </head>
+  <body>
+    <main class="app">
+      <section class="game-shell" aria-label="细菌大战游戏区域">
+        <header class="game-hud">
+          <div class="level-info"><span class="hud-kicker">MICROSCOPIC BATTLEFIELD</span><strong id="level-name">初次接触</strong></div>
+          <div class="hud-center"><span id="status-text">己方 1 · 敌方 1</span><span id="timer">00:00</span></div>
+        </header>
+        <div class="canvas-wrap">
+          <canvas id="canvas" aria-label="细菌大战微观战场"></canvas>
+          <div class="stage-stamp" id="stage-stamp">STAGE 01</div>
+          <div class="drag-tip" id="drag-tip">按住绿色菌球，拖向目标</div>
+        </div>
+        <footer class="footer">
+          <div class="actions">
+            <button id="end" type="button">结束</button>
+            <button id="restart" type="button">重玩</button>
+            <button id="sound" type="button" aria-pressed="true">声音开</button>
+            <button id="music" type="button" aria-pressed="true">音乐开</button>
+            <label class="speed-control"><span>倍速</span><select id="speed" aria-label="游戏速度"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="3">3×</option></select></label>
+          </div>
+          <div class="control-hints"><span>按住菌球并拖拽连接</span><span>从空白处划过菌丝切断</span></div>
+        </footer>
+      </section>
+    </main>
+    <div id="screen-layer" class="screen-layer" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

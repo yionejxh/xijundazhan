@@ -1,0 +1,31 @@
+import type { Point } from './types';
+
+function edgeSeed(fromId: string, toId: string): number {
+  return [...fromId, ...toId].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+}
+
+export function tentaclePoint(
+  from: Point,
+  to: Point,
+  fromId: string,
+  toId: string,
+  progress: number,
+  time: number,
+): Point {
+  const t = Math.max(0, Math.min(1, progress));
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy) || 1;
+  const forward = fromId.localeCompare(toId) <= 0;
+  const seed = edgeSeed(fromId, toId);
+  const bend = Math.sin(seed * 12.37) * Math.min(0.055, distance * 0.08) * (forward ? 1 : -1);
+  const cx = (from.x + to.x) / 2 - (dy / distance) * bend;
+  const cy = (from.y + to.y) / 2 + (dx / distance) * bend;
+  const inverse = 1 - t;
+  const x = inverse * inverse * from.x + 2 * inverse * t * cx + t * t * to.x;
+  const y = inverse * inverse * from.y + 2 * inverse * t * cy + t * t * to.y;
+  const canonicalT = forward ? t : 1 - t;
+  const wave = Math.sin(canonicalT * distance * 24 - time * 2.4 + seed)
+    * Math.sin(Math.PI * t) * 0.004 * (forward ? 1 : -1);
+  return { x: x - (dy / distance) * wave, y: y + (dx / distance) * wave };
+}
