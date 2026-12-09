@@ -7,6 +7,12 @@ import { tentaclePoint } from './tentacle-path';
 /** 划线判定半径：大致等于菌丝在屏幕上的描边半径，只有真擦到才算切中。 */
 const CUT_REACH = 0.0135;
 
+/** 能量爆发：双击菌球先付这些能量，换一段出丝与输送的加速窗口。 */
+export const BURST_COST = 14;
+export const BURST_TIME = 5;
+/** 两次占领间隔在这个秒数内才算连击。 */
+export const COMBO_WINDOW = 8;
+
 export interface Tentacle {
   id: number;
   from: string;
@@ -58,6 +64,10 @@ export class Game {
   selected: string | null = null;
   /** 手指比鼠标粗，触屏操作时由输入层放宽切割判定，预览用的是同一个值。 */
   cutSlack = 1;
+  /** 连续占领计数，以及短暂显示的横幅文案。 */
+  combo = 0;
+  comboBanner = '';
+  comboTimer = 0;
   elapsed = 0;
   onStatus?: (status: GameStatus) => void;
   onSound?: (name: SoundName) => void;
@@ -66,6 +76,7 @@ export class Game {
   private unitId = 0;
   private territoryTimer = 0;
   private territoryDrain = 0;
+  private lastCaptureAt = Number.NEGATIVE_INFINITY;
 
   constructor(level: LevelDefinition) {
     this.level = level;
@@ -98,6 +109,10 @@ export class Game {
     this.unitId = 0;
     this.territoryTimer = 0;
     this.territoryDrain = 0;
+    this.combo = 0;
+    this.comboBanner = '';
+    this.comboTimer = 0;
+    this.lastCaptureAt = Number.NEGATIVE_INFINITY;
     this.setStatus('running');
   }
 
@@ -146,6 +161,23 @@ export class Game {
 
   usedTentacles(nodeId: string): number {
     return this.tentacles.filter(link => link.from === nodeId && this.isActiveLink(link)).length;
+  }
+
+  /**
+   * 能量爆发：双击菌球先付 14 点能量，换 5 秒「出丝更快、输送更密」。
+   * 敌我共用同一套规则，只是玩家用双击触发、AI 由性格决定。
+   */
+  burst(nodeId: string): boolean {
+    if (this.status !== 'running') return false;
+    const node = this.nodeById(nodeId);
+    if (!node || node.team === 'neutral') return false;
+    if ((node.burst ?? 0) > 0.2) return false;
+    if (node.strength < BURST_COST + 4) return false;
+    node.strength -= BURST_COST;
+    node.burst = BURST_TIME;
+    node.pulse = 1;
+    this.onSound?.('send');
+    return true;
   }
 
   /** 两个菌球之间是否被菌核挡住，挡住就不能直接连线，只能绕路。 */
@@ -401,8 +433,13 @@ export class Game {
     if (this.status !== 'running') return;
     delta *= this.speed;
     this.elapsed += delta;
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - delta);
+      if (this.comboTimer <= 0) this.comboBanner = '';
+    }
     for (const node of this.nodes) {
       node.pulse = Math.max(0, node.pulse - delta * 1.6);
+      if (node.burst) node.burst = Math.max(0, node.burst - delta);
       this.updateNodeTier(node);
       const neutralCanGrow = node.team === 'neutral'
         && (this.level.mechanic === 'spores' || this.level.mechanic === 'singularity' && node.core);
@@ -421,7 +458,8 @@ export class Game {
       if (!source || !target || source.team !== tentacle.team) continue;
       tentacle.pulse = Math.max(0, tentacle.pulse - delta * 1.8);
       if (tentacle.state === 'extending') {
-        const growthRate = this.level.mechanic === 'surge' ? 7.2 : 5.5;
+        const burst = (source.burst ?? 0) > 0 ? 1.9 : 1;
+        const growthRate = (this.level.mechanic === 'surge' ? 7.2 : 5.5) * burst;
         const growth = Math.min(growthRate * delta, source.strength, tentacle.requiredLength - tentacle.length);
         source.strength -= growth;
         tentacle.length += growth;
@@ -499,7 +537,7 @@ export class Game {
       }
       if (tentacle.state !== 'connected') continue;
       tentacle.sendTimer += delta;
-      const rate = Math.min(10, 0.8 + source.strength / 24);
+      const rate = Math.min(10, 0.8 + source.strength / 24) * ((source.burst ?? 0) > 0 ? 1.8 : 1);
       while (tentacle.sendTimer >= 1 / rate && source.strength >= 1) {
         tentacle.sendTimer -= 1 / rate;
         source.strength -= 1;
@@ -673,7 +711,28 @@ export class Game {
       if (unit.from === target.id) unit.team = team;
     }
     this.onSound?.('capture');
+    if (team === 'friendly') this.registerCombo();
     this.checkOutcome();
+  }
+
+  /** 8 秒内连续占领算连击：连击越高，奖励给全体己方菌球的能量越多。 */
+  private registerCombo(): void {
+    const gap = this.elapsed - this.lastCaptureAt;
+    this.combo = gap <= COMBO_WINDOW ? this.combo + 1 : 1;
+    this.lastCaptureAt = this.elapsed;
+    if (this.combo < 2) {
+      this.comboBanner = '占领';
+      this.comboTimer = 1.2;
+      return;
+    }
+    const bonus = Math.min(8, 1 + this.combo);
+    for (const node of this.nodes) {
+      if (node.team !== 'friendly') continue;
+      this.receiveEnergy(node, bonus);
+      node.pulse = Math.max(node.pulse, 0.5);
+    }
+    this.comboBanner = `连击 ×${this.combo} · 己方全体 +${bonus}`;
+    this.comboTimer = 2.4;
   }
 
   private recolorOutgoingTentacles(node: GameNode, team: Team): void {
@@ -876,6 +935,8 @@ export class Game {
     if (!best || best.score < -2 || source.strength < reserve + best.cost * 0.45) return;
     const advantage = source.strength + best.support * 8 - best.target.strength;
     if (best.target.team !== 'neutral' && advantage < -8 && best.score < 18) return;
+    // 激进型在关键目标前先点一次爆发，冲刺速度和玩家一样。
+    if (persona === 'aggressive' && (source.burst ?? 0) <= 0 && source.strength > 60) this.burst(source.id);
     this.launchTentacle(source, best.target);
   }
 

@@ -13,6 +13,8 @@ export class Input {
   private lastInside: Point | null = null;
   // 连线时最后掠过的目标菌球：松手滑出画布也能连上。
   private hoverTargetId: string | null = null;
+  // 双击己方菌球触发能量爆发：记住上一次点在哪个菌球、什么时候。
+  private lastTap: { id: string; at: number } | null = null;
   onEscape?: () => void;
 
   // 命中判定在像素空间做，避免宽高比把判定区拉成椭圆。
@@ -81,6 +83,19 @@ export class Input {
     this.game.cutSlack = event.pointerType === 'touch' ? 1.8 : 1;
 
     if (node && node.team === 'friendly') {
+      // 双击己方菌球 = 能量爆发：付一笔能量换 5 秒加速，不进入连线。
+      const now = performance.now();
+      if (this.lastTap && this.lastTap.id === node.id && now - this.lastTap.at <= 320) {
+        this.lastTap = null;
+        if (this.game.burst(node.id)) {
+          this.game.selected = node.id;
+          this.renderer.dragPoint = null;
+          return;
+        }
+        this.game.onSound?.('blocked');
+      } else {
+        this.lastTap = { id: node.id, at: now };
+      }
       // 已有选择时点另一个己方菌球：能连就直接连，连不上就切换选择。
       if (from && from !== node.id && this.game.connect(from, node.id)) {
         this.finishGesture(event.pointerId);

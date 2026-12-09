@@ -2,6 +2,7 @@ import type { Game } from './game';
 import { CORE_STYLES, paintBackground, type ThemeId } from './theme';
 import type { GameNode, Point, Team } from './types';
 import { tentaclePoint } from './tentacle-path';
+import { energyBlockCount, splitBlocks } from './tentacle-visual';
 
 const PERSONA_TAG: Record<string, string> = {
   aggressive: '攻', guardian: '守', opportunist: '机', vengeful: '仇',
@@ -32,6 +33,8 @@ export class Renderer {
   private previewChecked = 0;
   /** 场景风格：雪天（默认）或微观。背景与菌核配色随它切换。 */
   theme: ThemeId = 'snow';
+  /** 菌丝管身上的能量数字，默认显示，可在底栏关掉（关掉后靠数能量块）。 */
+  showEnergy = true;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d');
@@ -83,6 +86,37 @@ export class Renderer {
     if (this.gestureMode && this.dragPoint) this.drawDragLine(game, time);
     for (const unit of game.units) this.drawUnit(unit, game);
     for (const node of game.nodes) this.drawCell(node, game, time);
+    this.drawComboBanner(game);
+  }
+
+  // 连击横幅：占领后短暂出现，告诉玩家连上了几连、拿到了多少奖励。
+  private drawComboBanner(game: Game): void {
+    if (!game.comboBanner || game.comboTimer <= 0) return;
+    const ctx = this.context;
+    const alpha = Math.min(1, game.comboTimer / 0.55);
+    const fontSize = Math.max(13, this.scale * 0.026);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = `700 ${fontSize}px "Microsoft YaHei", Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const text = game.comboBanner;
+    const padX = fontSize * 0.7;
+    const padY = fontSize * 0.42;
+    const width = ctx.measureText(text).width + padX * 2;
+    const height = fontSize + padY * 2;
+    const x = this.cssWidth / 2;
+    const y = this.cssHeight * 0.1;
+    ctx.beginPath();
+    ctx.roundRect(x - width / 2, y - height / 2, width, height, height * 0.42);
+    ctx.fillStyle = 'rgba(9, 20, 26, 0.74)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 226, 130, 0.7)';
+    ctx.lineWidth = Math.max(1, fontSize * 0.07);
+    ctx.stroke();
+    ctx.fillStyle = '#ffe89a';
+    ctx.fillText(text, x, y + fontSize * 0.04);
+    ctx.restore();
   }
 
   // 闭合菌丝领地：三条己方菌丝围出的区域，持续抽走圈内敌对菌球的能量。
@@ -209,13 +243,9 @@ export class Renderer {
         ? (link.retractVisualLength ?? link.length / link.requiredLength) * retractScale
         : Math.max(0, Math.min(1, link.length / link.requiredLength));
     const color = COLORS[link.team];
-    const transit = game.units.reduce((count, unit) => count + (unit.routeId === link.id ? 1 : 0), 0);
-    // 菌丝里存着的能量就是已经长出来的长度：越粗、分节越密 = 存得越多。
+    // 菌丝里存着的能量就是已经长出来的长度：越粗、能量块越多 = 存得越多。
     const energy = Math.min(1, Math.max(0, link.length) / 22);
-    const flow = Math.min(1, transit / 7);
     const width = this.scale * (0.0058 + energy * 0.0085 + link.pulse * 0.0026);
-    const spacing = this.scale * (0.031 - energy * 0.011);
-    const drift = (time * this.scale * (0.016 + flow * 0.05)) % Math.max(1, spacing);
     const pixelLength = Math.hypot(dx, dy);
     const ranges: Array<[number, number]> = link.state === 'cutting'
       ? [[0, (link.cutFraction ?? 0.5) * (1 - link.cutProgress)], [
@@ -248,49 +278,56 @@ export class Renderer {
     ctx.shadowBlur = 0;
     strokeRanges(color.core, width * 0.92, 0.42);
 
-    const totalSpan = ranges.reduce((sum, [start, end]) => sum + Math.abs(end - start), 0);
-    for (const [start, end] of ranges) {
+    // 能量块：1 点能量画一颗，块数和管身上的数字严格一致，数块就能读出能量。
+    const blocks = energyBlockCount(link.length);
+    const counts = splitBlocks(blocks, ranges.map(([start, end]) => Math.abs(end - start)));
+    for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex += 1) {
+      const [start, end] = ranges[rangeIndex];
+      const count = counts[rangeIndex];
       const span = Math.abs(end - start);
-      if (span <= 0.004 || totalSpan <= 0.004) continue;
+      if (count <= 0 || span <= 0.004) continue;
       const rangeLength = span * pixelLength;
-      const count = Math.max(1, Math.floor(rangeLength / spacing));
-      const chamberLength = spacing * 0.46;
-      const chamberHeight = width * 0.8;
+      const slot = rangeLength / count;
+      // 每颗能量块略微鼓出管身，间距留出缝隙，数起来才一颗一颗分明。
+      const blockLength = Math.max(this.scale * 0.004, Math.min(slot * 0.52, width * 2.2));
+      const blockHeight = width * 0.92;
       for (let index = 0; index < count; index += 1) {
-        const distance = drift + index * spacing;
-        if (distance > rangeLength) break;
+        const distance = (index + 0.5) * slot;
         const t = start + (end - start) * distance / Math.max(1, rangeLength);
         const point = tentaclePoint(from, to, link.from, link.to, t, time);
         const before = tentaclePoint(from, to, link.from, link.to, Math.max(0, t - 0.004), time);
         const after = tentaclePoint(from, to, link.from, link.to, Math.min(1, t + 0.004), time);
         const angle = Math.atan2((after.y - before.y) * this.cssHeight, (after.x - before.x) * this.cssWidth);
-        // 一节一节鼓起的小腔室：管身有分节感，不再是一整块。
+        // 每 5 颗亮一颗，方便快速数出能量。
+        const milestone = (index + 1) % 5 === 0;
+        const breathe = 0.9 + 0.1 * Math.sin(time * 2.2 + index * 0.8 + link.id);
+        const height = blockHeight * breathe;
         ctx.save();
         ctx.translate(point.x * this.cssWidth, point.y * this.cssHeight);
         ctx.rotate(angle);
         ctx.beginPath();
-        ctx.roundRect(-chamberLength, -chamberHeight, chamberLength * 2, chamberHeight * 2, chamberHeight * 0.66);
+        ctx.roundRect(-blockLength * 0.6, -height * 0.66, blockLength * 1.2, height * 1.32, height * 0.42);
         ctx.fillStyle = color.dark;
         ctx.fill();
         ctx.beginPath();
-        ctx.roundRect(-chamberLength * 0.82, -chamberHeight * 0.64, chamberLength * 1.64, chamberHeight * 1.28, chamberHeight * 0.54);
-        ctx.fillStyle = color.core;
+        ctx.roundRect(-blockLength * 0.5, -height * 0.5, blockLength, height, height * 0.38);
+        ctx.fillStyle = milestone ? color.light : color.core;
         ctx.shadowColor = color.glow;
-        ctx.shadowBlur = chamberHeight * 1.1;
+        ctx.shadowBlur = height * (milestone ? 1.5 : 0.7);
         ctx.fill();
         ctx.shadowBlur = 0;
         ctx.beginPath();
-        ctx.ellipse(-chamberLength * 0.16, -chamberHeight * 0.3, chamberLength * 0.5, chamberHeight * 0.19, 0, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+        ctx.ellipse(-blockLength * 0.08, -height * 0.2, blockLength * 0.24, height * 0.13, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
         ctx.fill();
         ctx.restore();
       }
     }
 
-    // 菌丝里存着多少能量：数字直接标在管身中部，切断时这部分会退回两端。
-    if (link.team === 'friendly' && link.state !== 'cutting' && link.state !== 'retracting' && link.length >= 3) {
+    // 菌丝里存着多少能量：管身中部的数字（可关），和能量块数量一一对应。
+    if (this.showEnergy && link.team === 'friendly' && link.state !== 'cutting' && link.state !== 'retracting' && link.length >= 3) {
       const middle = tentaclePoint(from, to, link.from, link.to, progress * 0.46, time);
-      const label = String(Math.round(link.length));
+      const label = String(energyBlockCount(link.length));
       const fontSize = Math.max(10, this.scale * 0.0195);
       ctx.font = `700 ${fontSize}px Arial, "Microsoft YaHei", sans-serif`;
       const glyph = fontSize * 0.4;
@@ -562,6 +599,25 @@ export class Renderer {
       ctx.lineWidth = Math.max(1.5, radius * 0.035);
       ctx.beginPath();
       ctx.arc(x, y, radius * 1.62, time * 0.3, time * 0.3 + Math.PI * 1.58);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 能量爆发：菌球外圈两层反向脉冲环，看得出正在加速。
+    if ((node.burst ?? 0) > 0) {
+      ctx.save();
+      ctx.strokeStyle = '#ffe58a';
+      ctx.shadowColor = '#ffd75e';
+      ctx.shadowBlur = radius * 0.55;
+      ctx.lineWidth = Math.max(2.5, radius * 0.07);
+      ctx.globalAlpha = 0.78 + 0.2 * Math.sin(time * 7.5 + node.x * 12);
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 1.26, time * 2.1, time * 2.1 + Math.PI * 1.4);
+      ctx.stroke();
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = Math.max(2, radius * 0.05);
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 1.46, -time * 1.5, -time * 1.5 + Math.PI * 1.15);
       ctx.stroke();
       ctx.restore();
     }

@@ -85,6 +85,7 @@ const screens = new Screens(levels, data, {
     applyTheme();
     applySound();
     applyMusic();
+    applyEnergyLabels();
     updateHud();
   },
   // 一键切换风格：雪天（默认）↔ 微观，切完停在新风格的首页。
@@ -110,6 +111,7 @@ const ui = {
   tip: byId('drag-tip'),
   sound: byId<HTMLButtonElement>('sound'),
   music: byId<HTMLButtonElement>('music'),
+  labels: byId<HTMLButtonElement>('labels'),
   speed: byId<HTMLSelectElement>('speed'),
 };
 
@@ -127,6 +129,14 @@ function applyMusic(): void {
   ui.music.textContent = data.settings.music ? '音乐开' : '音乐关';
   ui.music.title = '背景音乐开关';
   persist(data);
+}
+
+// 菌丝上的能量数字：默认显示，关掉后靠数能量块读数量。
+function applyEnergyLabels(): void {
+  renderer.showEnergy = data.settings.energyLabels;
+  ui.labels.setAttribute('aria-pressed', String(data.settings.energyLabels));
+  ui.labels.textContent = data.settings.energyLabels ? '数字开' : '数字关';
+  ui.labels.title = '菌丝上的能量数字（关掉后可以数能量块）';
 }
 
 // 主题：页面底色、标题、配乐季与画布背景一起切换。
@@ -192,6 +202,11 @@ ui.music.addEventListener('click', () => {
   data.settings.music = !data.settings.music;
   applyMusic();
 });
+ui.labels.addEventListener('click', () => {
+  data.settings.energyLabels = !data.settings.energyLabels;
+  applyEnergyLabels();
+  persist(data);
+});
 ui.speed.addEventListener('change', () => {
   game.speed = Number(ui.speed.value);
 });
@@ -228,6 +243,7 @@ function frame(now: number): void {
 applyTheme();
 applySound();
 applyMusic();
+applyEnergyLabels();
 game.showMenu();
 screens.showStart();
 requestAnimationFrame(frame);
@@ -247,6 +263,7 @@ if (boundUser) {
     applyTheme();
     applySound();
     applyMusic();
+    applyEnergyLabels();
     screens.showStart();
   }).catch(() => undefined);
 }

@@ -3,6 +3,8 @@ import { normalizeTheme, type ThemeId } from './theme';
 export interface Settings {
   sound: boolean;
   music: boolean;
+  /** 菌丝上是否标注能量数字（默认开；关掉后靠数能量块）。 */
+  energyLabels: boolean;
 }
 
 export interface SaveData {
@@ -20,7 +22,7 @@ export const DEFAULT_SAVE: SaveData = {
   unlocked: 0,
   completed: [],
   lastPlayed: 0,
-  settings: { sound: true, music: true },
+  settings: { sound: true, music: true, energyLabels: true },
   theme: 'snow',
   tutorialSeen: [],
 };
@@ -39,7 +41,12 @@ export function normalizeSave(parsed: unknown): SaveData {
     unlocked,
     completed: [...new Set(savedCompleted)],
     lastPlayed: Number.isInteger(source.lastPlayed) ? Math.max(0, source.lastPlayed ?? 0) : Math.max(0, unlocked - 1),
-    settings: { ...DEFAULT_SAVE.settings, ...(source.settings ?? {}) },
+    settings: {
+      sound: source.settings?.sound !== false,
+      music: source.settings?.music !== false,
+      // 旧存档没有这个字段，默认开。
+      energyLabels: source.settings?.energyLabels !== false,
+    },
     theme: normalizeTheme(source.theme),
     tutorialSeen,
   };

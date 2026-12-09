@@ -33,7 +33,9 @@ describe('存档数据校验', () => {
     expect(normalizeSave({ unlocked: -3 }).unlocked).toBe(0);
     expect(normalizeSave({ completed: [0, 0, 1, -2, 'x'] }).completed).toEqual([0, 1]);
     expect(normalizeSave({ unlocked: 2 }).completed).toEqual([0, 1]);
-    expect(normalizeSave({ settings: { music: false } }).settings).toEqual({ sound: true, music: false });
+    expect(normalizeSave({ settings: { music: false } }).settings).toEqual({ sound: true, music: false, energyLabels: true });
+    // 数字开关默认开，显式关掉才会保留 false。
+    expect(normalizeSave({ settings: { energyLabels: false } }).settings.energyLabels).toBe(false);
   });
 
   it('默认雪天风格，并保留教程阅读记录', () => {

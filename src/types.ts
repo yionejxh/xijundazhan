@@ -36,6 +36,8 @@ export interface GameNode extends NodeSeed {
   tier: number;
   dispatchCursor?: number;
   grudge?: string;
+  /** 能量爆发的剩余秒数，>0 时出丝和输送都更快。 */
+  burst?: number;
 }
 
 export interface Unit extends Point {

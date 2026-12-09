@@ -132,6 +132,11 @@ button.large { min-height: 48px; padding: 12px 24px; }
 @keyframes rise { from { opacity: 0; transform: translateY(13px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes float { 50% { transform: translateY(-9px); opacity: .65; } }
 @keyframes breathe { 50% { opacity: .72; } }
+@media (max-width: 1000px) {
+  /* 底栏按钮多了一个「数字开关」，窄屏先收掉操作提示，别把按钮挤成两行。 */
+  .control-hints { display: none; }
+  .actions button { white-space: nowrap; }
+}
 @media (max-width: 760px) {
   .app { padding: 0; }
   .game-shell { width: 100%; height: 100%; border: 0; border-radius: 0; }

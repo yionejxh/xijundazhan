@@ -28,8 +28,9 @@ function sanitizeSave(input) {
     completed,
     lastPlayed,
     settings: {
-      sound: Boolean(settings.sound ?? true),
-      music: Boolean(settings.music ?? true),
+      sound: settings.sound !== false,
+      music: settings.music !== false,
+      energyLabels: settings.energyLabels !== false,
     },
     theme,
     tutorialSeen,

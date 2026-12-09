@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game } from '../src/game';
-import { TUTORIAL_TOPICS } from '../src/tutorial';
+import { TUTORIAL_TOPICS, pickTopic } from '../src/tutorial';
 import type { CoreSeed, LevelDefinition, NodeSeed } from '../src/types';
 
 function level(nodes: NodeSeed[], cores: CoreSeed[] = []): LevelDefinition {
@@ -128,5 +128,34 @@ describe('教程主题', () => {
     game.connect('c0', 'c1');
     game.tentacles[0].state = 'clashing';
     expect(topic('clash').when(game, 5)).toBe(true);
+  });
+
+  it('每个教程只弹一次，看过之后不会再挑到它', () => {
+    const game = new Game(level([
+      { id: 'c0', x: 0.19, y: 0.5, team: 'friendly', strength: 26 },
+      { id: 'c1', x: 0.8, y: 0.5, team: 'enemy', strength: 23 },
+    ]));
+    const seen = new Set<string>();
+    expect(pickTopic(TUTORIAL_TOPICS, seen, game, 0)?.id).toBe('basics');
+    seen.add('basics');
+    expect(pickTopic(TUTORIAL_TOPICS, seen, game, 0)).toBeUndefined();
+
+    // 全部看过后，任何关卡都不再弹。
+    for (const item of TUTORIAL_TOPICS) seen.add(item.id);
+    expect(pickTopic(TUTORIAL_TOPICS, seen, game, 3)).toBeUndefined();
+    // 重新播放：清空已读就又能挑到。
+    expect(pickTopic(TUTORIAL_TOPICS, new Set<string>(), game, 0)?.id).toBe('basics');
+  });
+
+  it('爆发与连击各自有独立主题，触发条件看得见对应状态', () => {
+    const game = new Game(level([
+      { id: 'c0', x: 0.2, y: 0.5, team: 'friendly', strength: 80 },
+      { id: 'c1', x: 0.8, y: 0.5, team: 'enemy', strength: 30 },
+    ]));
+    expect(topic('burst').when(game, 0)).toBe(false);
+    expect(topic('burst').when(game, 1)).toBe(true);
+    expect(topic('combo').when(game, 1)).toBe(false);
+    game.combo = 2;
+    expect(topic('combo').when(game, 1)).toBe(true);
   });
 });

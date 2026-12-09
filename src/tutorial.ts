@@ -147,7 +147,32 @@ export const TUTORIAL_TOPICS: TutorialTopic[] = [
     '菌丝对撞了',
     '两条菌丝撞在一起会互相消耗。这时切断己方菌丝就是全面撤退：所有己方菌丝一起回收，能量逐步退回菌球。',
   ),
+  note(
+    'burst', '能量爆发', 66,
+    (game, levelIndex) => levelIndex >= 1 && friendlyNodes(game).length > 0,
+    '双击菌球可以爆发',
+    '双击自己的菌球：花 14 点能量，接下来 5 秒它出手更快、菌丝长得更快。抢关键菌球时很好用。',
+    { nodeId: 'c0' },
+  ),
+  note(
+    'combo', '连击奖励', 64,
+    game => game.combo >= 2,
+    '连击会奖励能量',
+    '8 秒内连续占领两个菌球就算连击：连击越高，全体己方菌球分到的奖励能量越多。',
+  ),
 ];
+
+/** 从还没看过的主题里挑优先级最高的一个；看过的永远不会再弹。 */
+export function pickTopic(
+  topics: TutorialTopic[],
+  seen: ReadonlySet<string>,
+  game: Game,
+  levelIndex: number,
+): TutorialTopic | undefined {
+  return topics
+    .filter(item => !seen.has(item.id) && item.when(game, levelIndex))
+    .sort((a, b) => b.priority - a.priority)[0];
+}
 
 type ActiveStep = {
   topic: TutorialTopic;
@@ -221,7 +246,17 @@ export class Tutorial {
       event.stopPropagation();
       this.skip();
     });
+    // 点屏幕任意位置都能关掉当前教程框；卡片上的按钮保留自己的作用。
+    window.addEventListener('pointerdown', this.onAnyPointerDown, { capture: true });
   }
+
+  private onAnyPointerDown = (event: PointerEvent): void => {
+    if (!this.active) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest('.tutorial-card button')) return;
+    // 玩家想专心操作，关掉后多歇一会儿再考虑下一条提示。
+    this.finish(2.6);
+  };
 
   get visible(): boolean {
     return !this.layer.hidden;
@@ -257,9 +292,7 @@ export class Tutorial {
       return;
     }
     if (!this.active) {
-      const topic = TUTORIAL_TOPICS
-        .filter(item => !this.seen.has(item.id) && item.when(game, levelIndex))
-        .sort((a, b) => b.priority - a.priority)[0];
+      const topic = pickTopic(TUTORIAL_TOPICS, this.seen, game, levelIndex);
       if (topic) this.start(topic);
       return;
     }
@@ -287,7 +320,17 @@ export class Tutorial {
 
   private start(topic: TutorialTopic): void {
     this.active = { topic, index: 0, latched: false, timer: 0, autoDelay: 0 };
+    // 一露头就算看过：点任意处关掉、或者中途跳过，都不会再弹第二次。
+    if (!this.seen.has(topic.id)) {
+      this.seen.add(topic.id);
+      this.onSeen?.(topic.id);
+    }
     this.render();
+  }
+
+  /** 外部也可以关掉当前教程（Escape、切关卡等）。 */
+  dismiss(): void {
+    this.finish();
   }
 
   private advance(): void {
@@ -303,11 +346,11 @@ export class Tutorial {
     this.render();
   }
 
-  private finish(): void {
+  private finish(pause = 1.2): void {
     const id = this.active?.topic.id;
     this.active = null;
     this.layer.hidden = true;
-    this.cooldown = 1.2;
+    this.cooldown = pause;
     if (!id) return;
     this.seen.add(id);
     this.onSeen?.(id);
