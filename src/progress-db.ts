@@ -1,4 +1,4 @@
-import { normalizeSave, type SaveData } from './save-data';
+import { mergeProgress, normalizeSave, type SaveData } from './save-data';
 import { deviceId } from './device';
 
 const ACTIVE_USER_KEY = 'microbe-defense-active-user';
@@ -79,6 +79,18 @@ export function readBoundSave(): SaveData | null {
   return readEnvelope(name)?.data ?? null;
 }
 
+/**
+ * 自动存档时同步刷新已绑定用户的镜像。
+ * 以当前存档为底合并旧镜像，保证偏好最新、进度只前进，避免旧镜像把新章节冲掉。
+ */
+export function syncBoundMirror(data: SaveData): void {
+  const name = activeUserName();
+  if (!name) return;
+  const previous = readEnvelope(name);
+  const updatedAt = Math.max(previous?.updatedAt ?? 0, Date.now());
+  writeEnvelope(name, mergeProgress(data, previous?.data ?? data), updatedAt);
+}
+
 export function localProgress(name: string): ProgressEntry | null {
   const envelope = readEnvelope(name);
   return envelope ? { name, data: envelope.data, updatedAt: envelope.updatedAt, mode: 'local' } : null;
@@ -120,13 +132,13 @@ export async function saveProgress(name: string, data: SaveData, takeover = fals
   if (response?.status === 200) {
     const stamp = Number(response.payload.updatedAt);
     const updatedAt = Number.isFinite(stamp) ? stamp : Date.now();
-    writeEnvelope(name, data, updatedAt);
+    writeEnvelope(name, mergeProgress(data, readEnvelope(name)?.data ?? data), updatedAt);
     bindUser(name);
     return { entry: { name, data, updatedAt, mode: 'server' }, mode: 'server' };
   }
   // 服务器不可用（静态托管 / 离线）：写本机镜像，跨设备改用存档码。
   const updatedAt = Date.now();
-  writeEnvelope(name, data, updatedAt);
+  writeEnvelope(name, mergeProgress(data, readEnvelope(name)?.data ?? data), updatedAt);
   bindUser(name);
   return { entry: { name, data, updatedAt, mode: 'local' }, mode: 'local' };
 }
@@ -135,7 +147,9 @@ export async function saveProgress(name: string, data: SaveData, takeover = fals
 export async function fetchProgress(name: string): Promise<ProgressEntry | null> {
   const response = await request(`${API_PATH}?name=${encodeURIComponent(name)}`);
   if (response?.status === 200) {
-    const data = normalizeSave(response.payload.data);
+    const remote = normalizeSave(response.payload.data);
+    // 服务器数据可能比本机旧：按「进度只前进」合并，绝不覆盖已解锁的章节。
+    const data = mergeProgress(localProgress(name)?.data ?? remote, remote);
     const stamp = Number(response.payload.updatedAt);
     const updatedAt = Number.isFinite(stamp) ? stamp : Date.now();
     writeEnvelope(name, data, updatedAt);

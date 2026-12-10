@@ -170,10 +170,10 @@ function paintSnowStatic(
     ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
   }
 
-  // 玻璃上细小的冰晶划痕，让背景不空。
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-  ctx.lineWidth = Math.max(1, scale * 0.0012);
-  for (let i = 0; i < 9; i += 1) {
+  // 玻璃上细小的冰晶划痕，让背景不空；数量收着点，免得手机上显得花。
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.lineWidth = Math.max(1, scale * 0.001);
+  for (let i = 0; i < 6; i += 1) {
     const x = ((i * 179 + 53) % 997) / 997 * w;
     const y = ((i * 271 + 31) % 991) / 991 * h;
     const length = scale * (0.05 + (i % 4) * 0.022);
@@ -203,7 +203,7 @@ function paintSnowfall(
 ): void {
   ctx.save();
   ctx.fillStyle = '#ffffff';
-  for (let i = 0; i < 150; i += 1) {
+  for (let i = 0; i < 100; i += 1) {
     const seedX = ((i * 137 + 47) % 997) / 997;
     const seedY = ((i * 223 + 83) % 991) / 991;
     const speed = 0.013 + (i % 7) * 0.0042;

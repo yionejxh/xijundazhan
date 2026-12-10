@@ -3,9 +3,10 @@ import { AudioManager } from './audio';
 import { Game } from './game';
 import { Input } from './input';
 import { levels, validateLevels } from './levels';
-import { activeUserName, fetchProgress, localProgress } from './progress-db';
+import { activeUserName, fetchProgress } from './progress-db';
 import { Renderer } from './renderer';
 import { Screens } from './screens';
+import { mergeInto, normalizeSave } from './save-data';
 import { loadSave, persist } from './storage';
 import { THEMES, normalizeTheme } from './theme';
 import { Tutorial } from './tutorial';
@@ -21,13 +22,28 @@ function byId<T extends HTMLElement>(id: string): T {
 }
 
 const data = loadSave();
-data.unlocked = Math.min(data.unlocked, levels.length - 1);
-data.completed = data.completed.filter(index => index < levels.length);
-data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
+function clampProgress(): void {
+  data.unlocked = Math.min(data.unlocked, levels.length - 1);
+  data.completed = data.completed.filter(index => index < levels.length);
+  data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
+}
+// 线上快捷入口：/xjdz/?progress=20 一次性把本机存档推进到「已通过 20 关」。
+// 走单调合并，重复打开、或之后打到更靠后的关卡都不会把进度冲回去。
+const requestedProgress = Number(new URLSearchParams(location.search).get('progress'));
+if (Number.isInteger(requestedProgress) && requestedProgress > 0) {
+  const cleared = Math.min(requestedProgress, levels.length);
+  mergeInto(data, normalizeSave({
+    unlocked: Math.min(cleared, levels.length - 1),
+    completed: Array.from({ length: cleared }, (_, index) => index),
+    lastPlayed: Math.min(cleared, levels.length - 1),
+  }));
+  persist(data);
+}
+clampProgress();
 // 每次打开都以雪天风格进入（预防感冒主题），切换风格只影响本次游玩。
 data.theme = 'snow';
 const touchDevice = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
-let displayMode: 'landscape' | 'portrait' = 'landscape';
+let displayMode: 'landscape' | 'portrait' = data.settings.orientation;
 const canvasWrap = document.querySelector('.canvas-wrap');
 if (!(canvasWrap instanceof HTMLElement)) throw new Error('缺少画布容器');
 /* Use the native landscape lock when available and a correctly sized horizontal fallback otherwise. */
@@ -78,6 +94,29 @@ tutorial.onSeen = id => {
   data.tutorialSeen.push(id);
   persist(data);
 };
+
+/** 设置变动的唯一出口：音频、显示、难度、方向、主题一起应用并落盘。 */
+function applySettings(): void {
+  audio.setEnabled(data.settings.sound);
+  audio.setMusicEnabled(data.settings.music);
+  audio.setVolume(data.settings.volume);
+  renderer.showEnergy = data.settings.energyLabels;
+  game.rookie = data.settings.rookie;
+  setDisplayMode(data.settings.orientation);
+  applyTheme();
+  persist(data);
+}
+
+/** 横竖屏只在真的改变时才动方向锁，避免调音量时反复请求全屏。 */
+function setDisplayMode(mode: 'landscape' | 'portrait'): void {
+  if (displayMode === mode) return;
+  displayMode = mode;
+  syncOrientationFallback();
+  renderer.resize();
+  if (mode === 'landscape') void requestLandscape();
+  else window.screen.orientation?.unlock?.();
+}
+
 const screens = new Screens(levels, data, {
   play: index => {
     void requestLandscape();
@@ -93,27 +132,18 @@ const screens = new Screens(levels, data, {
   },
   // 读取进度/导入存档码后统一刷新设置与关卡数据。
   refresh: () => {
-    data.unlocked = Math.min(data.unlocked, levels.length - 1);
-    data.completed = data.completed.filter(index => index < levels.length);
-    data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
-    persist(data);
-    applyTheme();
-    applySound();
-    applyMusic();
-    applyEnergyLabels();
+    clampProgress();
+    applySettings();
     updateHud();
   },
-  // 一键切换风格：雪天（默认）↔ 微观，切完停在新风格的首页。
-  toggleTheme: () => {
-    data.theme = data.theme === 'snow' ? 'classic' : 'snow';
-    persist(data);
-    applyTheme();
-    screens.showStart();
-  },
-  orientationLabel: orientationButtonLabel,
-  toggleOrientation: () => {
-    toggleDisplayOrientation();
-    screens.showStart();
+  applySettings: () => applySettings(),
+  closeSettings: returnTo => {
+    if (returnTo === 'resume') {
+      game.resume();
+      screens.hide();
+    } else {
+      screens.showStart();
+    }
   },
   // 玩法说明里的“重新播放新手教程”：清空已读记录即可。
   resetTutorial: () => {
@@ -129,58 +159,9 @@ const ui = {
   timer: byId('timer'),
   stage: byId('stage-stamp'),
   tip: byId('drag-tip'),
-  sound: byId<HTMLButtonElement>('sound'),
-  music: byId<HTMLButtonElement>('music'),
-  labels: byId<HTMLButtonElement>('labels'),
-  orientation: byId<HTMLButtonElement>('orientation'),
+  settings: byId<HTMLButtonElement>('settings'),
   speed: byId<HTMLSelectElement>('speed'),
 };
-
-function orientationButtonLabel(): string {
-  // 底栏还要挤下倍速，按钮文字用短的；完整说明放在 title 里。
-  return window.innerWidth < 760 ? '横竖屏' : '横竖屏切换';
-}
-
-function updateOrientationButton(): void {
-  const current = displayMode === 'landscape' ? '横屏' : '竖屏';
-  const next = displayMode === 'landscape' ? '竖屏' : '横屏';
-  ui.orientation.textContent = orientationButtonLabel();
-  ui.orientation.title = `当前${current}显示，点击切换为${next}`;
-  ui.orientation.setAttribute('aria-pressed', String(displayMode === 'landscape'));
-}
-
-function toggleDisplayOrientation(): void {
-  displayMode = displayMode === 'landscape' ? 'portrait' : 'landscape';
-  syncOrientationFallback();
-  renderer.resize();
-  updateOrientationButton();
-  if (displayMode === 'landscape') void requestLandscape();
-  else window.screen.orientation?.unlock?.();
-}
-
-function applySound(): void {
-  audio.setEnabled(data.settings.sound);
-  ui.sound.setAttribute('aria-pressed', String(data.settings.sound));
-  ui.sound.textContent = data.settings.sound ? '音效开' : '音效关';
-  ui.sound.title = '动作音效开关';
-  persist(data);
-}
-
-function applyMusic(): void {
-  audio.setMusicEnabled(data.settings.music);
-  ui.music.setAttribute('aria-pressed', String(data.settings.music));
-  ui.music.textContent = data.settings.music ? '音乐开' : '音乐关';
-  ui.music.title = '背景音乐开关';
-  persist(data);
-}
-
-// 菌丝上的能量数字：默认显示，关掉后靠数能量块读数量。
-function applyEnergyLabels(): void {
-  renderer.showEnergy = data.settings.energyLabels;
-  ui.labels.setAttribute('aria-pressed', String(data.settings.energyLabels));
-  ui.labels.textContent = data.settings.energyLabels ? '数字开' : '数字关';
-  ui.labels.title = '菌丝上的能量数字（关掉后可以数能量块）';
-}
 
 // 主题：页面底色、标题、配乐季与画布背景一起切换。
 function applyTheme(): void {
@@ -235,7 +216,10 @@ game.onSound = name => audio.play(name);
 game.onStatus = status => {
   if (status === 'won') {
     data.completed = [...new Set([...data.completed, currentIndex])].sort((a, b) => a - b);
-    data.unlocked = Math.max(data.unlocked, Math.min(currentIndex + 1, levels.length - 1));
+    const next = Math.min(currentIndex + 1, levels.length - 1);
+    data.unlocked = Math.max(data.unlocked, next);
+    // 继续位置也要推进，否则通关后「继续战役」还停在刚打完那关，看起来像没解锁下一章。
+    data.lastPlayed = Math.max(data.lastPlayed, next);
     persist(data);
     screens.showResult(game, currentIndex);
   } else if (status === 'lost') {
@@ -245,33 +229,22 @@ game.onStatus = status => {
 
 byId('end').addEventListener('click', () => {
   game.showMenu();
-  screens.showLevels();
+  screens.showStart();
 });
 byId('restart').addEventListener('click', () => {
   renderer.dragPoint = null;
   game.reset();
 });
-ui.sound.addEventListener('click', () => {
-  data.settings.sound = !data.settings.sound;
-  applySound();
+ui.settings.addEventListener('click', () => {
+  game.pause();
+  screens.showSettings('resume');
 });
-ui.music.addEventListener('click', () => {
-  data.settings.music = !data.settings.music;
-  applyMusic();
-});
-ui.labels.addEventListener('click', () => {
-  data.settings.energyLabels = !data.settings.energyLabels;
-  applyEnergyLabels();
-  persist(data);
-});
-ui.orientation.addEventListener('click', toggleDisplayOrientation);
-updateOrientationButton();
 ui.speed.addEventListener('change', () => {
   game.speed = Number(ui.speed.value);
 });
 input.onEscape = () => {
   game.showMenu();
-  screens.showLevels();
+  screens.showStart();
 };
 
 document.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
@@ -304,32 +277,22 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
-applyTheme();
-applySound();
-applyMusic();
-applyEnergyLabels();
+applySettings();
 game.showMenu();
 screens.showStart();
 document.body.classList.remove('app-booting');
 requestAnimationFrame(frame);
 
-// 本设备绑定了用户名时，启动后台比对服务器进度：服务器更晚保存就用服务器的。
+// 本设备绑定了用户名时，启动后台比对服务器进度：只按「进度前进」合并，
+// 服务器上的旧存档不会把本机已解锁的章节冲掉。
 const boundUser = activeUserName();
 if (boundUser) {
-  const local = localProgress(boundUser);
   void fetchProgress(boundUser).then(entry => {
-    if (!entry || entry.mode !== 'server' || entry.updatedAt <= (local?.updatedAt ?? 0)) return;
-    Object.assign(data, entry.data);
-    data.unlocked = Math.min(data.unlocked, levels.length - 1);
-    data.completed = data.completed.filter(index => index < levels.length);
-    data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
-    data.theme = 'snow';
+    if (!entry || entry.mode !== 'server' || !mergeInto(data, entry.data)) return;
+    clampProgress();
     persist(data);
-    applyTheme();
-    applySound();
-    applyMusic();
-    applyEnergyLabels();
-    screens.showStart();
+    applySettings();
+    if (game.status !== 'running') screens.showStart();
   }).catch(() => undefined);
 }
 

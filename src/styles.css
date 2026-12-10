@@ -12,7 +12,8 @@
 [hidden] { display: none !important; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
 body { min-height: 100vh; min-height: 100dvh; background: radial-gradient(ellipse at 15% 18%, #1a4742 0, transparent 36%), radial-gradient(ellipse at 83% 79%, #353257 0, transparent 34%), radial-gradient(ellipse at 48% 40%, #182b36 0, #0c1722 58%, #07101a 100%); }
-button { min-height: 38px; padding: 8px 15px; color: #c9d6da; border: 1px solid #45525c; border-radius: 7px; background: linear-gradient(#303a43, #1c252d); font: inherit; font-size: 13px; cursor: pointer; box-shadow: inset 0 1px #ffffff13, 0 2px 5px #0008; transition: filter .15s ease, transform .15s ease, border-color .15s ease, box-shadow .15s ease; }
+button { min-height: 38px; padding: 8px 15px; color: #c9d6da; border: 1px solid #45525c; border-radius: 10px; background: linear-gradient(#303a43, #1c252d); font: inherit; font-size: 13px; cursor: pointer; box-shadow: inset 0 1px #ffffff13, 0 2px 5px #0006; transition: filter .15s ease, transform .15s ease, border-color .15s ease, box-shadow .15s ease; }
+button.text-button { color: #8fa5ae; border: 0; background: transparent; box-shadow: none; }
 button:hover { filter: brightness(1.2); border-color: #7a8991; }
 button:active { transform: translateY(1px); }
 button:focus-visible { outline: 2px solid #c8fb9a; outline-offset: 2px; }
@@ -22,22 +23,21 @@ button.secondary { color: #d5e0e1; }
 button.large { min-height: 48px; padding: 12px 24px; }
 .app { display: grid; place-items: center; width: 100%; height: var(--viewport-height, 100vh); padding: 12px; }
 .app-booting .app, .app-booting .screen-layer { visibility: hidden; }
-.game-shell { position: relative; display: flex; flex-direction: column; width: min(1240px, 100%); height: min(800px, 100%); min-height: 300px; overflow: hidden; border: 1px solid #47616a; border-radius: 12px; background: #0a1721; box-shadow: 0 24px 90px #0009, inset 0 0 60px #4dbb9a12, 0 0 46px #64c78c14; }
+.game-shell { position: relative; display: flex; flex-direction: column; width: min(1240px, 100%); height: min(800px, 100%); min-height: 300px; overflow: hidden; border: 1px solid #47616a; border-radius: 16px; background: #0a1721; box-shadow: 0 18px 60px #0007, inset 0 0 60px #4dbb9a12, 0 0 40px #64c78c10; }
 .game-hud { z-index: 1; display: flex; align-items: center; justify-content: space-between; flex: 0 0 58px; padding: 6px 20px; border-bottom: 1px solid #2a3d49; background: linear-gradient(110deg, #17242f, #101923 48%, #0b141e); box-shadow: 0 3px 12px #0008, inset 0 1px #ffffff08; }
-.level-info { display: flex; flex-direction: column; gap: 3px; }
+.level-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .hud-kicker, .kicker { color: #73cd8b; font-size: 10px; font-weight: 700; letter-spacing: .16em; }
 .level-info strong { max-width: min(46vw, 520px); overflow: hidden; font-size: 14px; letter-spacing: .04em; text-overflow: ellipsis; white-space: nowrap; }
-.hud-center { display: flex; align-items: center; gap: 10px; color: #9fb1bd; font-size: 12px; font-variant-numeric: tabular-nums; }
-.hud-center span:first-child { padding: 7px 11px; color: #c5d4d4; border: 1px solid #30434d; border-radius: 99px; background: #07111a99; }
+.hud-center { display: flex; align-items: center; gap: 10px; color: #9fb1bd; font-size: 12px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.hud-center span:first-child { padding: 7px 11px; color: #c5d4d4; border: 1px solid #30434d; border-radius: 99px; background: #07111a99; white-space: nowrap; }
 .hud-center span:last-child { min-width: 68px; padding: 6px 9px; color: #d9e7d7; border: 1px solid #52684f88; border-radius: 6px; background: #14231d; font-size: 15px; letter-spacing: .09em; text-align: center; }
 .canvas-wrap { position: relative; min-height: 0; flex: 1; overflow: hidden; background: radial-gradient(ellipse at 50% 45%, #18333a, #0b1721 80%); }
 #canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
 .stage-stamp { position: absolute; top: 15px; right: 16px; padding: 6px 9px; color: #bfd2d185; border: 1px solid #9ab8b329; border-radius: 5px; background: #07111a80; font-size: 10px; font-weight: 700; letter-spacing: .18em; pointer-events: none; }
 .drag-tip { position: absolute; top: 15px; left: 50%; padding: 8px 16px; color: #e1efdf; border: 1px solid #7fac826b; border-radius: 99px; background: linear-gradient(110deg, #10231ecc, #0a1715d9); box-shadow: 0 3px 18px #0008, inset 0 1px #ffffff12; font-size: 12px; transform: translateX(-50%); pointer-events: none; animation: breathe 2.2s ease-in-out infinite; }
 .footer { display: flex; align-items: center; justify-content: space-between; flex: 0 0 56px; gap: 14px; padding: 6px 14px; border-top: 1px solid #2a3d49; background: linear-gradient(#121d26, #0a1119); box-shadow: 0 -4px 14px #0004; }
-.actions { display: flex; gap: 6px; }
-.actions button { min-width: 62px; padding-inline: 12px; }
-#orientation { min-width: 84px; }
+.actions { display: flex; gap: 8px; }
+.actions button { min-width: 68px; padding-inline: 14px; }
 .speed-control { display: flex; align-items: center; gap: 6px; padding: 0 5px; color: #8ea3b4; font-size: 11px; }
 .speed-control select { min-height: 36px; padding: 5px 8px; color: #d9e8dd; border: 1px solid #465966; border-radius: 6px; background: linear-gradient(#25333d, #141e27); font: inherit; font-size: 12px; }
 .control-hints { display: flex; gap: 18px; color: #718493; font-size: 11px; }
@@ -130,12 +130,29 @@ button.large { min-height: 48px; padding: 12px 24px; }
 .progress-code summary { color: #8fa5ae; font-size: 12px; cursor: pointer; }
 .progress-code textarea { margin-top: 10px; resize: vertical; letter-spacing: 0; font-size: 11px; }
 
+/* ---------- 统一设置 ---------- */
+.settings-screen { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.settings-scroll { min-height: 0; overflow-y: auto; padding: 2px 6px 26px 2px; }
+.settings-panel { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 76px; padding: 14px 18px; border: 1px solid #314551; border-radius: 12px; background: linear-gradient(145deg, #172833, #0c151f); }
+.settings-copy { display: flex; flex-direction: column; gap: 5px; }
+.settings-copy strong { font-size: 15px; font-weight: 600; letter-spacing: .03em; }
+.settings-copy span { color: #8fa3b4; font-size: 11.5px; line-height: 1.6; }
+.settings-toggle { min-width: 92px; border-radius: 99px; }
+.settings-toggle.wide { min-width: 104px; }
+.settings-toggle.on { color: #eaffdf; border-color: #63b56c; background: linear-gradient(#3f8e4e, #24653a); }
+.settings-volume { display: flex; align-items: center; gap: 12px; min-width: 190px; }
+.settings-volume input { flex: 1; accent-color: #74ed6b; }
+.settings-volume span { min-width: 42px; color: #a8bcc2; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+.settings-extra { margin-top: 18px; }
+.settings-note { margin-top: 14px; color: #7f949e; font-size: 11.5px; line-height: 1.8; }
+
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes rise { from { opacity: 0; transform: translateY(13px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes float { 50% { transform: translateY(-9px); opacity: .65; } }
 @keyframes breathe { 50% { opacity: .72; } }
 @media (max-width: 1000px) {
-  /* 底栏按钮多了一个「数字开关」，窄屏先收掉操作提示，别把按钮挤成两行。 */
+  /* 窄屏先收掉操作提示，给底栏按钮留足空间。 */
   .control-hints { display: none; }
   .actions button { white-space: nowrap; }
 }
@@ -145,12 +162,13 @@ button.large { min-height: 48px; padding: 12px 24px; }
   .game-hud { flex-basis: 52px; padding-inline: 12px; }
   .control-hints { display: none; }
   .footer { flex-basis: 52px; padding-inline: 6px; }
-  /* 七个控件挤在一行：允许收缩 + 收窄内边距，否则「横竖屏」会把倍速挤出屏幕。 */
-  .actions { width: 100%; align-items: center; justify-content: space-between; gap: 3px; overflow: hidden; }
-  .actions button { min-width: 0; flex: 0 1 auto; padding-inline: 5px; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; }
-  #orientation { min-width: 0; }
-  .speed-control { margin-left: 0; gap: 3px; padding-inline: 2px; font-size: 9.5px; }
+  /* 底栏收敛成「主页 / 重玩 / 设置 / 倍速」，其余开关统一放进主页设置。 */
+  .actions { width: 100%; align-items: center; justify-content: flex-start; gap: 6px; }
+  .actions button { min-width: 0; flex: 0 1 auto; padding-inline: 8px; font-size: 11px; white-space: nowrap; }
+  .speed-control { margin-left: auto; gap: 3px; padding-inline: 2px; font-size: 9.5px; }
   .speed-control select { min-height: 30px; padding: 3px 2px; font-size: 10px; }
+  .settings-row { flex-direction: column; align-items: flex-start; gap: 10px; min-height: 0; padding: 12px 14px; }
+  .settings-volume { width: 100%; }
   .start-screen { grid-template-columns: 1fr; align-content: center; gap: 16px; text-align: center; }
   .title-emblem { width: min(67vw, 270px); }
   .start-copy { justify-self: center; }.start-copy h1 { font-size: 52px; }.start-copy .kicker { font-size: 9px; }
@@ -278,6 +296,11 @@ body.theme-snow { color: #1d4861; background: radial-gradient(ellipse at 12% 6%,
 .theme-snow .process-heading { border-bottom-color: #cfe3ef; }
 .theme-snow .progress-form input, .theme-snow .progress-code textarea { color: #1d4861; border-color: #b6d3e4; background: #ffffff; }
 .theme-snow .progress-form label { color: #3b6b83; }
+.theme-snow button.text-button { color: #4f768c; }
+.theme-snow .settings-row { border-color: #b9d8e9; background: linear-gradient(145deg, #ffffff, #e8f4fc); box-shadow: 0 6px 18px #7ea7bd26, inset 0 1px #ffffff; }
+.theme-snow .settings-copy strong { color: #1d4d67; }
+.theme-snow .settings-copy span, .theme-snow .settings-note, .theme-snow .settings-volume span { color: #4f768c; }
+.theme-snow .settings-toggle.on { color: #ffffff; border-color: #3f8fb8; background: linear-gradient(#6cc2e6, #2f7fa8); }
 .theme-snow .progress-code, .theme-snow .progress-code summary { color: #4f768c; border-top-color: #cfe3ef; }
 .theme-snow .guide-card h3 { color: #1d4d67; }
 .theme-snow .guide-card p { color: #4f768c; }

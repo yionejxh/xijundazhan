@@ -7,13 +7,17 @@ import {
 } from './progress-db';
 import { campaignChapters } from './campaign';
 import { THEMES } from './theme';
+import { mergeInto } from './save-data';
+
+export type SettingsReturn = 'start' | 'resume';
 
 interface Callbacks {
   play: (index: number) => void;
   refresh?: () => void;
-  toggleTheme?: () => void;
-  toggleOrientation?: () => void;
-  orientationLabel?: () => string;
+  /** 设置页改完 data 后统一调用：主入口负责应用、持久化与刷新界面。 */
+  applySettings?: () => void;
+  /** 关闭设置页：回首页，或回到刚刚暂停的关卡。 */
+  closeSettings?: (returnTo: SettingsReturn) => void;
   resetTutorial?: () => void;
 }
 
@@ -60,8 +64,7 @@ export class Screens {
         <div class="start-actions">
           <button class="primary play-button" data-action="play">${resumeIndex > 0 ? '继续战役' : 'PLAY GAME'}</button>
           <button class="secondary" data-action="levels">选择关卡</button>
-          <button class="secondary" data-action="theme">${brand.toggleLabel}</button>
-          <button class="secondary" data-action="orientation">${this.callbacks.orientationLabel?.() ?? '横竖屏切换'}</button>
+          <button class="secondary" data-action="settings">设置</button>
           <button class="text-button" data-action="guide">玩法说明</button>
           <button class="text-button" data-action="progress">进度存档 · ${activeUserName() ?? '本机'}</button>
         </div>
@@ -72,9 +75,78 @@ export class Screens {
     this.layer.querySelector('[data-action="play"]')?.addEventListener('click', () => this.callbacks.play(resumeIndex));
     this.layer.querySelector('[data-action="levels"]')?.addEventListener('click', () => this.showLevels());
     this.layer.querySelector('[data-action="guide"]')?.addEventListener('click', () => this.showGuide());
-    this.layer.querySelector('[data-action="theme"]')?.addEventListener('click', () => this.callbacks.toggleTheme?.());
-    this.layer.querySelector('[data-action="orientation"]')?.addEventListener('click', () => this.callbacks.toggleOrientation?.());
+    this.layer.querySelector('[data-action="settings"]')?.addEventListener('click', () => this.showSettings('start'));
     this.layer.querySelector('[data-action="progress"]')?.addEventListener('click', () => this.showProgress());
+  }
+
+  /**
+   * 统一设置页：音效、音乐、音量、能量数字、横竖屏、菜鸟模式、风格都在这里。
+   * Screens 只改 data 并回调 applySettings/closeSettings，不碰音频、渲染器和游戏状态，
+   * 首页与游戏内底栏共用这一页（returnTo 决定关闭后回首页还是继续本关）。
+   */
+  showSettings(returnTo: SettingsReturn = 'start'): void {
+    const settings = this.data.settings;
+    const row = (label: string, note: string, control: string): string => `<div class="settings-row">
+      <div class="settings-copy"><strong>${label}</strong><span>${note}</span></div>${control}
+    </div>`;
+    const toggle = (key: string, on: boolean, onText: string, offText: string, extra = ''): string =>
+      `<button class="settings-toggle${on ? ' on' : ''}${extra}" data-toggle="${key}" aria-pressed="${on}">${on ? onText : offText}</button>`;
+    const rows = [
+      row('音效', '连接、切割、占领等操作提示音', toggle('sound', settings.sound, '开启', '关闭')),
+      row('音乐', '背景配乐随战况自动变紧张', toggle('music', settings.music, '开启', '关闭')),
+      row('音量', '音乐与音效按同一比例调节', `<div class="settings-volume">
+        <input id="settings-volume" type="range" min="0" max="100" step="5" value="${Math.round(settings.volume * 100)}" aria-label="音量" />
+        <span id="settings-volume-value">${Math.round(settings.volume * 100)}%</span></div>`),
+      row('能量数字', '关掉后靠数菌丝上的能量块读数', toggle('energyLabels', settings.energyLabels, '显示', '隐藏')),
+      row('横竖屏', '手机竖屏时旋转成横屏显示', toggle('orientation', settings.orientation === 'landscape', '横屏', '竖屏', ' wide')),
+      row('菜鸟模式', '敌方开局能量、产能与出手节奏一起放缓', toggle('rookie', settings.rookie, '开启', '关闭')),
+      row('画面风格', '雪天为默认风格，重新打开仍回到雪天', toggle('theme', this.data.theme === 'snow', '雪天', '微观', ' wide')),
+    ].join('');
+    this.show(`<section class="screen settings-screen">
+      <header class="screen-head">
+        <button class="icon-button secondary" data-action="back" aria-label="返回">←</button>
+        <div><p class="kicker">SETTINGS</p><h2>设置</h2></div>
+        <span class="count">${settings.rookie ? '菜鸟模式' : '标准难度'}</span>
+      </header>
+      <div class="settings-scroll">
+        <div class="settings-panel">${rows}</div>
+        <div class="settings-extra">
+          <button class="secondary" data-action="reset-tutorial">重新播放新手教程</button>
+        </div>
+        <p class="settings-note">设置会自动保存到本机；游戏内点底栏「设置」会先暂停本关，关闭后接着打。</p>
+      </div>
+    </section>`);
+
+    this.layer.querySelector('[data-action="back"]')?.addEventListener('click', () => {
+      if (this.callbacks.closeSettings) this.callbacks.closeSettings(returnTo);
+      else this.showStart();
+    });
+    this.layer.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach(button => {
+      button.addEventListener('click', () => {
+        const key = button.dataset.toggle;
+        const current = this.data.settings;
+        if (key === 'sound' || key === 'music' || key === 'energyLabels' || key === 'rookie') {
+          current[key] = !current[key];
+        } else if (key === 'orientation') {
+          current.orientation = current.orientation === 'landscape' ? 'portrait' : 'landscape';
+        } else if (key === 'theme') {
+          this.data.theme = this.data.theme === 'snow' ? 'classic' : 'snow';
+        }
+        this.callbacks.applySettings?.();
+        this.showSettings(returnTo);
+      });
+    });
+    const volume = this.layer.querySelector<HTMLInputElement>('#settings-volume');
+    volume?.addEventListener('input', () => {
+      this.data.settings.volume = Number(volume.value) / 100;
+      const value = this.layer.querySelector('#settings-volume-value');
+      if (value) value.textContent = `${volume.value}%`;
+      this.callbacks.applySettings?.();
+    });
+    this.layer.querySelector('[data-action="reset-tutorial"]')?.addEventListener('click', () => {
+      this.callbacks.resetTutorial?.();
+      this.showSettings(returnTo);
+    });
   }
 
   // 玩法说明：把机制、颜色含义和预防感冒的小事放在一页，老人小孩都能自己查。
@@ -87,7 +159,8 @@ export class Screens {
       ['切割', '从空白处按住并划过菌丝，松手后才切断。切口两侧的能量会按回缩进度逐步退回菌球。'],
       ['能量爆发', '双击自己的菌球：花 14 点能量，接下来 5 秒它出丝更快、输送更密；用过要等 60 秒冷却（菌球外圈的冷却环会慢慢补齐）。抢关键菌球时用，别在空地上浪费。'],
       ['连击奖励', '3 秒内连续占领两只不同的菌球算连击，连击越高，全体己方菌球分到的奖励能量越多。同一只菌球反复易手不算。敌方同样会打连击、也会开爆发。'],
-      ['能量数字', '菌丝管身上的数字就是它存着的能量，一颗能量块 = 1 点，数块也能读。底栏「数字开/关」可以隐藏数字。'],
+      ['能量数字', '菌丝管身上的数字就是它存着的能量，一颗能量块 = 1 点，数块也能读。主页「设置」里可以隐藏数字。'],
+      ['菜鸟模式', '刚上手可在主页「设置」里开启：敌方开局能量、产能与出手节奏都会放缓，通关后再关掉挑战标准难度。'],
       ['对撞与撤退', '两条菌丝相向生长会撞在一起互相消耗，接触点会随双方能量推来推去。切哪条只收哪条：想抽身就切掉正在对撞的那一条，其他菌丝照常输送和对峙。'],
       ['菌核', '深色菌核无法穿透，菌丝必须绕路。'],
       ['闭合领地', '三条己方菌丝首尾相接围成闭环后，圈内敌方菌球会被持续抽走能量，分给闭环上的菌球。'],
@@ -208,10 +281,10 @@ export class Screens {
           setStatus(`没有找到 ${normalized} 的存档。`, 'warn');
           return;
         }
-        Object.assign(this.data, entry.data);
+        mergeInto(this.data, entry.data);
         this.callbacks.refresh?.();
         setStatus(entry.mode === 'server'
-          ? `已从进度数据库读取 ${normalized} 的进度：解锁至第 ${entry.data.unlocked + 1} 关。`
+          ? `已从进度数据库读取 ${normalized} 的进度：解锁至第 ${this.data.unlocked + 1} 关。`
           : `已从本机镜像读取 ${normalized} 的进度（服务器未连接）。`, 'ok');
       }
     };
@@ -255,9 +328,9 @@ export class Screens {
         setStatus('存档码无效，请确认以 XJ1- 开头且内容完整。', 'warn');
         return;
       }
-      Object.assign(this.data, loaded);
+      mergeInto(this.data, loaded);
       this.callbacks.refresh?.();
-      setStatus(`存档码导入成功：解锁至第 ${loaded.unlocked + 1} 关。`, 'ok');
+      setStatus(`存档码导入成功：解锁至第 ${this.data.unlocked + 1} 关。`, 'ok');
     });
   }
 

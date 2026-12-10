@@ -97,6 +97,8 @@ export class Game {
   territories: Territory[] = [];
   status: GameStatus = 'menu';
   speed = 1;
+  /** 菜鸟模式：由主页设置写入，放缓敌方开局能量、产能与出手节奏；默认关闭。 */
+  rookie = false;
   /** 画布宽高比，由渲染循环写入，用于把归一化坐标换算成屏幕上的真实距离。 */
   aspect = 1;
   selected: string | null = null;
@@ -191,18 +193,28 @@ export class Game {
     this.setStatus('menu');
   }
 
+  /** 打开统一设置页时暂停本关，关闭后接着打，不重置战场。 */
+  pause(): void {
+    if (this.status === 'running') this.setStatus('menu');
+  }
+
+  resume(): void {
+    if (this.status === 'menu') this.setStatus('running');
+  }
+
   /** 关卡序号映射到 0~1：前两关是教学不加压，越往后敌方产能与开局能量越强。 */
   private get pressureScale(): number {
     const match = /^stage-(\d+)$/.exec(this.level.id);
     if (!match) return 0;
     const index = Number(match[1]);
-    return index <= 2 ? 0 : Math.min(1, (index - 2) / 160);
+    const scale = index <= 2 ? 0 : Math.min(1, (index - 2) / 160);
+    return this.rookie ? scale * 0.5 : scale;
   }
 
   private productionInterval(team: Team): number {
     const base = team === 'neutral'
       ? this.level.mechanic === 'singularity' ? 1.4 : this.level.mechanic === 'spores' ? 3 : 2.4
-      : team === 'friendly' ? 1.15 : 1.25 * (1 - this.pressureScale * 0.2);
+      : team === 'friendly' ? 1.15 : 1.25 * (1 - this.pressureScale * 0.2) * (this.rookie ? 1.3 : 1);
     return this.level.mechanic === 'surge' ? base * 0.68 : base;
   }
 
@@ -574,7 +586,8 @@ export class Game {
       tentacle.pulse = Math.max(0, tentacle.pulse - delta * 1.8);
       if (tentacle.state === 'extending') {
         const burst = (source.burst ?? 0) > 0 ? 1.9 : 1;
-        const growthRate = (this.level.mechanic === 'surge' ? 7.2 : 5.5) * burst;
+        // 前伸稍慢一点，方便看清两条菌丝在中途对撞、按性格决定顶还是撤。
+        const growthRate = (this.level.mechanic === 'surge' ? 6.4 : 4.9) * burst;
         const growth = Math.min(growthRate * delta, source.strength, tentacle.requiredLength - tentacle.length);
         source.strength -= growth;
         tentacle.length += growth;
@@ -1000,7 +1013,7 @@ export class Game {
       const pace = source.personality === 'aggressive' ? 0.72
         : source.personality === 'guardian' ? 1.12
           : source.personality === 'vengeful' ? 0.86 : 0.92;
-      const cadence = cadenceBase * pace * (1 - this.pressureScale * 0.15);
+      const cadence = cadenceBase * pace * (1 - this.pressureScale * 0.15) * (this.rookie ? 1.5 : 1);
       this.aiTimers.set(source.id, cadence + (seed % 5) * 0.11);
       this.thinkEnemy(source);
     }

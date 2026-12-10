@@ -131,6 +131,8 @@ interface VoiceOptions {
 export class AudioManager {
   enabled = true;
   musicEnabled = true;
+  /** 总音量 0~1：音乐走总线、音效走各自的 gain，都由主页设置统一控制。 */
+  private volume = 1;
   private season: MusicSeason = 'winter';
   private sections: MusicSection[] = WINTER_SECTIONS;
   private context?: AudioContext;
@@ -178,6 +180,16 @@ export class AudioManager {
     if (this.context?.state === 'running') this.startMusic();
     else if (this.context?.state === 'suspended') {
       void this.context.resume().then(() => this.startMusic()).catch(() => undefined);
+    }
+  }
+
+  /** 音量滑块：音乐总线实时跟随，音效在下一次发声时按同一比例缩放。 */
+  setVolume(value: number): void {
+    this.volume = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
+    if (this.musicBus && this.context) {
+      this.musicBus.gain.setTargetAtTime(
+        Math.max(0.0001, 0.26 * this.volume), this.context.currentTime, 0.06,
+      );
     }
   }
 
@@ -237,7 +249,7 @@ export class AudioManager {
     bus.gain.setValueAtTime(0.0001, now);
     // 手机外放普遍偏小：音乐总线抬到 0.26（原来 0.15），音效走另一条链路、音量不变，
     // 所以抬音量不会把点击音一起放大，音乐也不会盖住操作反馈。
-    bus.gain.exponentialRampToValueAtTime(0.26, now + 1.6);
+    bus.gain.exponentialRampToValueAtTime(Math.max(0.0001, 0.26 * this.volume), now + 1.6);
     bus.connect(context.destination);
     this.musicBus = bus;
 
@@ -498,8 +510,9 @@ export class AudioManager {
     oscillator.type = type;
     oscillator.frequency.setValueAtTime(frequency, start);
     oscillator.frequency.exponentialRampToValueAtTime(Math.max(40, frequency + slide), start + duration);
+    const level = Math.max(0.0001, volume * this.volume);
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(volume, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(level, start + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     oscillator.connect(gain).connect(this.context.destination);
     this.track(oscillator);

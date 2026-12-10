@@ -360,8 +360,13 @@ export class Renderer {
     strokeRanges(color.core, width * 0.92, 0.42);
 
     // 能量块：1 点能量画一颗，块数和管身上的数字严格一致，数块就能读出能量。
+    // 按颜色分两批一次性填充：后期一条菌丝几十颗块，逐颗 save/rotate/fill 是卡顿大户。
     const blocks = energyBlockCount(link.length);
     const counts = splitBlocks(blocks, ranges.map(([start, end]) => Math.abs(end - start)));
+    const ordinaryBlocks = new Path2D();
+    const milestoneBlocks = new Path2D();
+    let hasOrdinary = false;
+    let hasMilestones = false;
     for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex += 1) {
       const [start, end] = ranges[rangeIndex];
       const count = counts[rangeIndex];
@@ -375,42 +380,45 @@ export class Renderer {
       for (let index = 0; index < count; index += 1) {
         const distance = (index + 0.5) * slot;
         const t = start + (end - start) * distance / Math.max(1, rangeLength);
-        const pointX = xAt(t);
-        const pointY = yAt(t);
+        const cx = xAt(t) * this.cssWidth;
+        const cy = yAt(t) * this.cssHeight;
         const angle = Math.atan2(
           (yAt(Math.min(1, t + 0.004)) - yAt(Math.max(0, t - 0.004))) * this.cssHeight,
           (xAt(Math.min(1, t + 0.004)) - xAt(Math.max(0, t - 0.004))) * this.cssWidth,
         );
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const breathe = 0.9 + 0.1 * Math.sin(time * 2.2 + index * 0.8 + link.id);
+        const halfLength = blockLength * 0.5;
+        const halfHeight = blockHeight * breathe * 0.5;
         // 每 5 颗亮一颗，方便快速数出能量。
         const milestone = (index + 1) % 5 === 0;
-        const breathe = 0.9 + 0.1 * Math.sin(time * 2.2 + index * 0.8 + link.id);
-        const height = blockHeight * breathe;
-        ctx.save();
-        ctx.translate(pointX * this.cssWidth, pointY * this.cssHeight);
-        ctx.rotate(angle);
-        ctx.beginPath();
-        ctx.roundRect(-blockLength * 0.6, -height * 0.66, blockLength * 1.2, height * 1.32, height * 0.42);
-        ctx.fillStyle = color.dark;
-        ctx.fill();
-        ctx.beginPath();
-        ctx.roundRect(-blockLength * 0.5, -height * 0.5, blockLength, height, height * 0.38);
-        ctx.fillStyle = milestone ? color.light : color.core;
-        ctx.fill();
-        // 能量块不再逐个上阴影（几十上百次模糊会把帧率拉垮），
-        // 亮块补一圈描边，同样一眼能看出是「每 5 颗亮一颗」。
-        if (milestone) {
-          ctx.strokeStyle = color.light;
-          ctx.globalAlpha = 0.6;
-          ctx.lineWidth = Math.max(0.8, height * 0.1);
-          ctx.stroke();
-          ctx.globalAlpha = 1;
-        }
-        ctx.beginPath();
-        ctx.ellipse(-blockLength * 0.08, -height * 0.2, blockLength * 0.24, height * 0.13, 0, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-        ctx.fill();
-        ctx.restore();
+        const path = milestone ? milestoneBlocks : ordinaryBlocks;
+        if (milestone) hasMilestones = true;
+        else hasOrdinary = true;
+        // 手动把矩形四角转到菌丝切线方向，替掉每颗的 save/translate/rotate/restore。
+        const ax = cx - cos * halfLength + sin * halfHeight;
+        const ay = cy - sin * halfLength - cos * halfHeight;
+        const bx = cx + cos * halfLength + sin * halfHeight;
+        const by = cy + sin * halfLength - cos * halfHeight;
+        const dx = cx + cos * halfLength - sin * halfHeight;
+        const dy = cy + sin * halfLength + cos * halfHeight;
+        const ex = cx - cos * halfLength - sin * halfHeight;
+        const ey = cy - sin * halfLength + cos * halfHeight;
+        path.moveTo(ax, ay);
+        path.lineTo(bx, by);
+        path.lineTo(dx, dy);
+        path.lineTo(ex, ey);
+        path.closePath();
       }
+    }
+    if (hasOrdinary) {
+      ctx.fillStyle = color.core;
+      ctx.fill(ordinaryBlocks);
+    }
+    if (hasMilestones) {
+      ctx.fillStyle = color.light;
+      ctx.fill(milestoneBlocks);
     }
 
     // 菌丝里存着多少能量：管身中部的数字（可关），和能量块数量一一对应。
@@ -469,84 +477,38 @@ export class Renderer {
       ctx.closePath();
       ctx.fill();
     }
-    if (link.state === 'clashing') {
+    // 对撞是成对的，两条菌丝的接触点是同一个：只在 id 较小那条画，避免叠两遍。
+    if (link.state === 'clashing' && (link.clashWith === undefined || link.id < link.clashWith)) {
       this.drawClashSpark(xAt(progress) * this.cssWidth, yAt(progress) * this.cssHeight, time, link.id);
     }
     ctx.restore();
   }
 
   /**
-   * 对撞火花：暖色光晕 + 冲击环 + 旋转星芒 + 溅射火星。
-   * 刻意不用 'lighter'：浅色雪景里叠加会直接糊成一团白雾，暖色全被冲掉；
-   * 用普通合成配半透明暖色，深浅两套主题下都能看出「这是撞出来的火花」。
+   * 对撞火花：一圈暖色柔光 + 细亮环 + 白热核心，三次绘制。
+   * 不用 'lighter'：浅色雪景里叠加会糊成白雾；半透明暖色在两套主题下都清楚，也更简洁省帧。
    */
   private drawClashSpark(x: number, y: number, time: number, seed: number): void {
     const ctx = this.context;
-    const unit = this.scale * 0.013;
-    const beat = 0.86 + 0.14 * Math.sin(time * 9.4 + seed * 1.7);
+    const unit = this.scale * 0.012;
+    const beat = 0.88 + 0.12 * Math.sin(time * 8 + seed * 1.7);
+    const radius = unit * (1.5 + 0.35 * beat);
     ctx.save();
-
-    // 光晕：中心热、边缘冷，浅色背景上也看得出是橙色的热度。
-    const halo = ctx.createRadialGradient(x, y, unit * 0.2, x, y, unit * 3.4);
-    halo.addColorStop(0, `rgba(255, 208, 112, ${(0.62 * beat).toFixed(3)})`);
-    halo.addColorStop(0.42, 'rgba(255, 138, 48, 0.3)');
-    halo.addColorStop(1, 'rgba(255, 120, 40, 0)');
-    ctx.fillStyle = halo;
+    ctx.globalAlpha = 0.26 * beat;
+    ctx.fillStyle = '#ff9a3c';
     ctx.beginPath();
-    ctx.arc(x, y, unit * 3.4, 0, Math.PI * 2);
+    ctx.arc(x, y, radius * 1.9, 0, Math.PI * 2);
     ctx.fill();
-
-    // 冲击环：一圈随呼吸微微张开的亮边，接触瞬间才有的「炸一下」。
-    ctx.globalAlpha = 0.5 * beat;
-    ctx.strokeStyle = '#ffb457';
-    ctx.lineWidth = Math.max(1, unit * 0.16);
+    ctx.globalAlpha = 0.82;
+    ctx.strokeStyle = '#ffd18a';
+    ctx.lineWidth = Math.max(1, unit * 0.2);
     ctx.beginPath();
-    ctx.arc(x, y, unit * (1.5 + 0.5 * beat), 0, Math.PI * 2);
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.stroke();
-
-    // 星芒：四条长短交错的尖刺慢慢旋转，尖端细、根部亮。
-    ctx.translate(x, y);
-    ctx.rotate(time * 1.6 + seed * 0.6);
-    ctx.globalAlpha = 0.9;
-    ctx.fillStyle = '#ff8a2e';
-    for (let index = 0; index < 4; index += 1) {
-      const reach = (index % 2 === 0 ? 3.6 : 2.3) * beat;
-      ctx.rotate(Math.PI / 2);
-      ctx.beginPath();
-      ctx.moveTo(0, -unit * 0.2);
-      ctx.lineTo(unit * reach, 0);
-      ctx.lineTo(0, unit * 0.2);
-      ctx.closePath();
-      ctx.fill();
-      // 尖刺根部再压一层亮黄，看着像有热核在往外喷。
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = '#ffe9a6';
-      ctx.beginPath();
-      ctx.moveTo(0, -unit * 0.1);
-      ctx.lineTo(unit * reach * 0.42, 0);
-      ctx.lineTo(0, unit * 0.1);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 0.9;
-      ctx.fillStyle = '#ff8a2e';
-    }
-
-    // 火星：六颗绕着接触点乱飞，半径用 sin 呼吸，像迸出来的碎屑。
-    for (let index = 0; index < 6; index += 1) {
-      const angle = time * (1.25 + index * 0.29) + index * 1.7 + seed;
-      const reach = unit * (1.7 + 1.6 * Math.abs(Math.sin(time * 3.1 + index * 0.9)));
-      ctx.globalAlpha = 0.75;
-      ctx.fillStyle = index % 2 === 0 ? '#ffb03a' : '#fff0b8';
-      ctx.beginPath();
-      ctx.arc(Math.cos(angle) * reach, Math.sin(angle) * reach, unit * 0.26, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 白热核心：最后压一颗小小的实心点，是整团火花最亮的地方。
     ctx.globalAlpha = 1;
-    ctx.fillStyle = '#fffdf0';
+    ctx.fillStyle = '#fff8e6';
     ctx.beginPath();
-    ctx.arc(0, 0, unit * 0.58 * beat, 0, Math.PI * 2);
+    ctx.arc(x, y, unit * 0.5 * beat, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -656,13 +618,20 @@ export class Renderer {
     const color = COLORS[node.team];
     const burstReady = game.canBurst(node.id);
     const tier = Math.min(4, node.tier);
-    const radius = this.scale * (0.043 + Math.min(node.strength, 250) * 0.000035) * [0.88, 0.94, 1.02, 1.1, 1.2][tier];
+    const radius = this.scale * (0.046 + Math.min(node.strength, 250) * 0.000035) * [0.88, 0.94, 1.02, 1.1, 1.2][tier];
     const selected = game.selected === node.id;
     const wobble = Math.sin(time * 1.6 + node.x * 17 + node.y * 9) * 0.025;
 
     ctx.save();
     const filamentCount = [5, 7, 9, 12, 16][tier];
     const filamentReach = [0.14, 0.2, 0.27, 0.35, 0.46][tier];
+    // 绒毛共用一条路径，只描两次（暗底 + 亮芯）；尖端小点按颜色分两批填充。
+    // 后期一屏十几只菌球，逐根 stroke / fill 是掉帧大户，批量后每帧只剩几次绘制。
+    ctx.beginPath();
+    const lightBulbs = new Path2D();
+    const coreBulbs = new Path2D();
+    let hasLightBulbs = false;
+    let hasCoreBulbs = false;
     for (let i = 0; i < filamentCount; i += 1) {
       const angle = (i / filamentCount) * Math.PI * 2 + node.x * 11 + time * (node.team === 'friendly' ? 0.08 : -0.06);
       const baseX = x + Math.cos(angle) * radius * 0.87;
@@ -673,26 +642,31 @@ export class Renderer {
       const tipY = y + Math.sin(angle) * (radius + reach);
       const controlX = (baseX + tipX) / 2 - Math.sin(angle) * side;
       const controlY = (baseY + tipY) / 2 + Math.cos(angle) * side;
-      ctx.beginPath();
       ctx.moveTo(baseX, baseY);
       ctx.quadraticCurveTo(controlX, controlY, tipX, tipY);
-      ctx.strokeStyle = color.dark;
-      ctx.lineWidth = Math.max(1.2, radius * (tier >= 3 ? 0.09 : 0.07));
-      ctx.lineCap = 'round';
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(baseX, baseY);
-      ctx.quadraticCurveTo(controlX, controlY, tipX, tipY);
-      ctx.strokeStyle = color.core;
-      ctx.lineWidth = Math.max(0.8, radius * 0.038);
-      ctx.stroke();
       if (tier >= 2) {
         const bulb = radius * (tier === 4 ? 0.075 : 0.06);
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, bulb, 0, Math.PI * 2);
-        ctx.fillStyle = i % 3 === 0 ? color.light : color.core;
-        ctx.fill();
+        const path = i % 3 === 0 ? lightBulbs : coreBulbs;
+        path.moveTo(tipX + bulb, tipY);
+        path.arc(tipX, tipY, bulb, 0, Math.PI * 2);
+        if (i % 3 === 0) hasLightBulbs = true;
+        else hasCoreBulbs = true;
       }
+    }
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = color.dark;
+    ctx.lineWidth = Math.max(1.2, radius * (tier >= 3 ? 0.09 : 0.07));
+    ctx.stroke();
+    ctx.strokeStyle = color.core;
+    ctx.lineWidth = Math.max(0.8, radius * 0.038);
+    ctx.stroke();
+    if (hasCoreBulbs) {
+      ctx.fillStyle = color.core;
+      ctx.fill(coreBulbs);
+    }
+    if (hasLightBulbs) {
+      ctx.fillStyle = color.light;
+      ctx.fill(lightBulbs);
     }
     ctx.shadowColor = color.glow;
     ctx.shadowBlur = radius * (selected ? 1.2 : 0.7);
@@ -706,10 +680,12 @@ export class Renderer {
     ctx.beginPath();
     ctx.arc(x, y, radius * 1.65, 0, Math.PI * 2);
     ctx.fill();
+    // 外发光已经由 halo 承担，膜体不再带阴影：每帧少一次大半径模糊。
+    ctx.shadowBlur = 0;
 
     ctx.beginPath();
-    for (let i = 0; i <= 72; i += 1) {
-      const angle = (i / 72) * Math.PI * 2;
+    for (let i = 0; i <= 48; i += 1) {
+      const angle = (i / 48) * Math.PI * 2;
       const lobe = [3, 4, 5, 7, 9][tier];
       const irregular = 1 + Math.sin(angle * lobe + time * 0.7 + node.x * 10) * (0.035 + tier * 0.006) + Math.cos(angle * (lobe + 3) - time * 0.5) * 0.022 + wobble;
       const r = radius * irregular;
