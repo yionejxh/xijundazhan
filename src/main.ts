@@ -52,6 +52,16 @@ window.addEventListener('resize', syncOrientationFallback);
 window.addEventListener('fullscreenchange', syncOrientationFallback);
 syncOrientationFallback();
 
+// 竖屏兜底时整个界面是转 90° 的，先提示玩家横过来；点过「就要竖着玩」本次会话就不再打扰。
+const ROTATE_HINT_KEY = 'microbe-defense-rotate-hint-off';
+try {
+  if (sessionStorage.getItem(ROTATE_HINT_KEY) === '1') document.body.classList.add('rotate-hint-off');
+} catch { /* 隐私模式忽略 */ }
+document.getElementById('rotate-hint-ok')?.addEventListener('click', () => {
+  document.body.classList.add('rotate-hint-off');
+  try { sessionStorage.setItem(ROTATE_HINT_KEY, '1'); } catch { /* 隐私模式忽略 */ }
+});
+
 let currentIndex = data.lastPlayed;
 const game = new Game(levels[currentIndex]);
 const renderer = new Renderer(canvas);

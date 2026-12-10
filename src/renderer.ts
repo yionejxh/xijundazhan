@@ -42,6 +42,8 @@ export class Renderer {
   private qualityCap = 2;
   /** 菌丝管身上的能量数字，默认显示，可在底栏关掉（关掉后靠数能量块）。 */
   showEnergy = true;
+  /** 竖屏兜底时整个界面被 CSS 旋转了 90°，触摸坐标要反向映射回来。 */
+  private rotated = false;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d');
@@ -52,19 +54,24 @@ export class Renderer {
   }
 
   resize(): void {
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    // 竖屏兜底用的是 CSS rotate(90deg)：getBoundingClientRect() 返回的是旋转后的包围盒，
+    // 宽高是互换的，照它设画布会把画面画成竖图再塞进横向框，只剩中间一截。
+    // 布局尺寸 offsetWidth/offsetHeight 不受 transform 影响，才是画布真正的宽高。
+    const width = this.canvas.offsetWidth;
+    const height = this.canvas.offsetHeight;
+    if (width <= 0 || height <= 0) return;
+    this.rotated = document.body.classList.contains('mobile-portrait');
     const ratio = Math.min(window.devicePixelRatio || 1, this.qualityCap);
-    this.cssWidth = rect.width;
-    this.cssHeight = rect.height;
-    this.scale = Math.min(rect.width, rect.height);
+    this.cssWidth = width;
+    this.cssHeight = height;
+    this.scale = Math.min(width, height);
     // 尺寸变了，缓存的渐变坐标就失效了。
     this.gradientCache.clear();
-    const width = Math.round(rect.width * ratio);
-    const height = Math.round(rect.height * ratio);
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
+    const bufferWidth = Math.round(width * ratio);
+    const bufferHeight = Math.round(height * ratio);
+    if (this.canvas.width !== bufferWidth || this.canvas.height !== bufferHeight) {
+      this.canvas.width = bufferWidth;
+      this.canvas.height = bufferHeight;
     }
   }
 
@@ -89,6 +96,16 @@ export class Renderer {
 
   clientToBoard(clientX: number, clientY: number): Point {
     const rect = this.canvas.getBoundingClientRect();
+    if (this.rotated) {
+      // 界面顺时针转了 90°：屏幕 y 轴对应画面 x 轴，屏幕 x 轴对应画面 y 轴的反向，
+      // 直接按 rect 归一化会把触摸点映射到错误位置（点左边却在右边长菌丝）。
+      const vx = clientX - rect.left;
+      const vy = clientY - rect.top;
+      return {
+        x: vy / rect.height,
+        y: 1 - vx / rect.width,
+      };
+    }
     return { x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height };
   }
 
