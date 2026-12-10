@@ -165,8 +165,10 @@ button.large { min-height: 48px; padding: 12px 24px; }
 @media (max-width: 430px) {
   .hud-kicker { display: none; }.level-info strong { font-size: 13px; }.hud-center { gap: 6px; font-size: 10px; }.hud-center span:first-child { padding: 6px 8px; }.hud-center span:last-child { min-width: 58px; font-size: 13px; }
 }
+/* 竖屏强制横屏：元素转 90° 前的宽高由 JS 量好写进 --rot-w / --rot-h，
+   dvh 回退用 vh/vw（老内核不认 dvh，容器会塌成半屏）。 */
 .mobile-portrait .app,
-.mobile-portrait .screen-layer { position: fixed; inset: 0 auto auto 0; width: 100dvh; height: 100vw; transform: rotate(90deg) translateY(-100%); transform-origin: top left; }
+.mobile-portrait .screen-layer { position: fixed; inset: 0 auto auto 0; width: var(--rot-w, 100vh); height: var(--rot-h, 100vw); transform: rotate(90deg) translateY(-100%); transform-origin: top left; }
 .mobile-portrait .app { padding: 0; }
 .mobile-portrait .game-shell { width: 100%; height: 100%; border: 0; border-radius: 0; }
 .mobile-portrait .screen-layer { overflow: auto; }
@@ -174,28 +176,6 @@ button.large { min-height: 48px; padding: 12px 24px; }
   .start-screen { grid-template-columns: 35% 1fr; gap: 5vw; text-align: left; }
   .title-emblem { width: 100%; }.start-copy { justify-self: start; }.start-copy h1 { font-size: 42px; }.subtitle { margin: 8px 0 14px; }.control-note { margin-top: 10px; }
 }
-/* 竖屏兜底把界面整体转了 90°，玩家竖着拿会看到歪的画面，这里直接告诉他横过来。
-   提示层不在 .app / .screen-layer 内，所以不跟着旋转。 */
-.rotate-hint { display: none; }
-body.mobile-portrait .rotate-hint {
-  position: fixed; inset: 0; z-index: 60;
-  display: flex; align-items: center; justify-content: center;
-  padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
-  background: #061018e8;
-  -webkit-backdrop-filter: blur(7px);
-  backdrop-filter: blur(7px);
-}
-body.mobile-portrait.rotate-hint-off .rotate-hint { display: none; }
-.rotate-hint-card { width: min(320px, 100%); text-align: center; }
-.rotate-hint-icon { width: 76px; height: 76px; color: #8ce8a6; animation: rotate-hint-tip 2.8s ease-in-out infinite; }
-@keyframes rotate-hint-tip {
-  0%, 32% { transform: rotate(0); }
-  58%, 88% { transform: rotate(90deg); }
-  100% { transform: rotate(0); }
-}
-.rotate-hint-title { margin: 12px 0 8px; color: #e8f6ee; font-size: 20px; letter-spacing: .04em; }
-.rotate-hint-text { margin: 0 0 20px; color: #9db4c0; font-size: 13px; line-height: 1.8; }
-.rotate-hint .rotate-hint-ok { min-height: 40px; padding: 8px 18px; color: #c9d9de; border: 1px solid #3d5058; border-radius: 8px; background: #131f27; font: inherit; font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 
 /* ---------- 新手教程 ---------- */

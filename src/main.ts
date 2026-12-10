@@ -29,8 +29,23 @@ data.theme = 'snow';
 const touchDevice = navigator.maxTouchPoints > 0;
 const canvasWrap = document.querySelector('.canvas-wrap');
 if (!(canvasWrap instanceof HTMLElement)) throw new Error('缺少画布容器');
+/**
+ * 竖屏时把界面整体转 90° 伪装成横屏。
+ * 容器尺寸直接用 JS 量出来写进 CSS 变量，不用 100dvh：微信 X5、旧版 iOS 这些内核
+ * 不认 dvh 单位，容器会退化成半屏，画面就只剩上半截。innerWidth/innerHeight 到处都认。
+ */
 function syncOrientationFallback(): void {
-  document.body.classList.toggle('mobile-portrait', touchDevice && matchMedia('(orientation: portrait)').matches);
+  const rotate = touchDevice && matchMedia('(orientation: portrait)').matches;
+  document.body.classList.toggle('mobile-portrait', rotate);
+  if (!rotate) return;
+  const view = window.visualViewport;
+  const width = Math.round(view?.width ?? window.innerWidth);
+  const height = Math.round(view?.height ?? window.innerHeight);
+  if (width <= 0 || height <= 0) return;
+  const root = document.documentElement.style;
+  // 元素转 90° 前的宽要等于屏幕的高，转完才能正好铺满。
+  root.setProperty('--rot-w', `${height}px`);
+  root.setProperty('--rot-h', `${width}px`);
 }
 // 手机端自动横屏：优先全屏 + 方向锁，失败时由 .mobile-portrait 的 CSS 旋转兜底。
 async function requestLandscape(): Promise<void> {
@@ -50,17 +65,9 @@ async function requestLandscape(): Promise<void> {
 window.addEventListener('orientationchange', syncOrientationFallback);
 window.addEventListener('resize', syncOrientationFallback);
 window.addEventListener('fullscreenchange', syncOrientationFallback);
+// 微信里视口高度会随顶栏收起而变化，visualViewport 的回调比 resize 更及时。
+window.visualViewport?.addEventListener('resize', syncOrientationFallback);
 syncOrientationFallback();
-
-// 竖屏兜底时整个界面是转 90° 的，先提示玩家横过来；点过「就要竖着玩」本次会话就不再打扰。
-const ROTATE_HINT_KEY = 'microbe-defense-rotate-hint-off';
-try {
-  if (sessionStorage.getItem(ROTATE_HINT_KEY) === '1') document.body.classList.add('rotate-hint-off');
-} catch { /* 隐私模式忽略 */ }
-document.getElementById('rotate-hint-ok')?.addEventListener('click', () => {
-  document.body.classList.add('rotate-hint-off');
-  try { sessionStorage.setItem(ROTATE_HINT_KEY, '1'); } catch { /* 隐私模式忽略 */ }
-});
 
 let currentIndex = data.lastPlayed;
 const game = new Game(levels[currentIndex]);
