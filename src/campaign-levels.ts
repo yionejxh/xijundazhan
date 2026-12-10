@@ -189,6 +189,21 @@ function makeTerrain(
   return result;
 }
 
+/** 在己方后场找一块空地放新据点：避开已有菌球，尽量贴着主球排布。 */
+function findAllySpot(nodes: NodeSeed[], center: { x: number; y: number }): { x: number; y: number } | null {
+  const offsets: Array<[number, number]> = [
+    [0, -0.2], [0, 0.2], [0.02, -0.3], [0.02, 0.3], [-0.02, -0.38], [-0.02, 0.38],
+    [0.05, -0.14], [0.05, 0.14], [0.08, 0], [0.09, -0.24], [0.09, 0.24], [0.12, -0.34], [0.12, 0.34],
+  ];
+  for (const [dx, dy] of offsets) {
+    const x = clamp(center.x + dx, 0.07, 0.3);
+    const y = clamp(center.y + dy, 0.12, 0.88);
+    if (nodes.some(node => Math.hypot(node.x - x, node.y - y) < 0.12)) continue;
+    return { x, y };
+  }
+  return null;
+}
+
 function buildLevel(id: number, chapterIndex: number, processIndex: number, missionIndex: number, script: MissionScript): LevelDefinition {
   const chapter = campaignChapters[chapterIndex];
   const progress = (id - 21) / 223;
@@ -202,9 +217,12 @@ function buildLevel(id: number, chapterIndex: number, processIndex: number, miss
     const team: Team = role === 'ally' ? 'friendly' : role === 'neutral' ? 'neutral'
       : hostileTeam(chapterIndex, hostileIndex++, role);
     if (role === 'elite') eliteIds.add(`${prefix}${cellIndex}`);
-    const base = role === 'ally' ? 42 + Math.floor(progress * 2)
-      : role === 'neutral' ? (chapter.rule === 'spores' ? 10 : 14) + Math.floor(progress * 3)
-        : 24 + Math.floor(progress * 7) + (role === 'elite' ? 1 : 0);
+    // 强度曲线必须接住第一章的尾巴：第一章末关敌方 42~52、己方 42~48。
+    // 早期版本从 24 起算，导致第二章一开局敌方只有 24~29，比第一章后半段还弱，
+    // 玩起来就是“越打越轻松”。现在敌方从 38 起步、己方从 42 起步，逐关平缓抬升。
+    const base = role === 'ally' ? 42 + Math.floor(progress * 10)
+      : role === 'neutral' ? (chapter.rule === 'spores' ? 12 : 18) + Math.floor(progress * 12)
+        : 38 + Math.floor(progress * 16) + (role === 'elite' ? 1 : 0);
     const shield = chapter.rule === 'shields'
       ? role === 'ally' ? undefined : Math.max(0, (role === 'neutral' ? 2 : 4) + Math.floor(progress) + (role === 'elite' ? 2 : 0))
       : chapter.rule === 'singularity' && role === 'elite' ? 2 + Math.floor(progress * 2)
@@ -221,39 +239,65 @@ function buildLevel(id: number, chapterIndex: number, processIndex: number, miss
     };
   });
   // 部分骨架只给 1~3 个起始菌球却摆 4~7 个敌人。菌球数量直接决定产能，
-  // 数量差一倍时再高的初始能量也救不回来，所以按敌方规模补足据点（略少于敌方）。
+  // 数量差一倍时再高的初始能量也救不回来，所以按敌方规模补足据点。
+  // 补足比例取 0.6（第一章是 1.6 打 2.9，约 0.55），保留人数劣势才有压力。
   const allies = nodes.filter(node => node.team === 'friendly');
   const hostiles = nodes.filter(node => node.team !== 'friendly' && node.team !== 'neutral');
-  const wantedAllies = Math.min(4, Math.max(1, Math.ceil(hostiles.length * 0.75)));
+  const wantedAllies = Math.min(4, Math.max(1, Math.ceil(hostiles.length * 0.6)));
   if (allies.length < wantedAllies) {
     const center = allies.reduce((acc, node) => ({ x: acc.x + node.x / allies.length, y: acc.y + node.y / allies.length }), { x: 0, y: 0 });
     const distance = (node: NodeSeed) => Math.hypot(node.x - center.x, node.y - center.y);
-    // 先改编附近中立菌落；中立不够时，把最弱的普通敌人据点改编为友军，elite 保留。
+    // 优先接管附近的中立菌落，其次在己方后方新增据点。
+    // 早期版本直接“策反”敌人，等于白送一座据点，是第二章偏简单的主因之一。
     const neutrals = nodes
       .filter(node => node.team === 'neutral')
       .sort((a, b) => distance(a) - distance(b));
-    const converts = nodes
-      .filter(node => node.team !== 'friendly' && node.team !== 'neutral' && !eliteIds.has(node.id))
-      .sort((a, b) => (a.strength + (a.shield ?? 0)) - (b.strength + (b.shield ?? 0)));
-    const recruits = [...neutrals, ...converts].slice(0, wantedAllies - allies.length);
-    for (const recruit of recruits) {
-      recruit.team = 'friendly';
-      recruit.core = undefined;
-      recruit.shield = undefined;
-      recruit.personality = undefined;
-      // 新据点按己方基础产能起步，略低于主球，避免凭空多出一座满能量堡垒。
-      recruit.strength = Math.max(30, 42 + Math.floor(progress * 2) - 4);
+    let need = wantedAllies - allies.length;
+    for (const neutral of neutrals.slice(0, need)) {
+      neutral.team = 'friendly';
+      neutral.core = undefined;
+      neutral.shield = undefined;
+      neutral.personality = undefined;
+      neutral.strength = Math.max(30, 42 + Math.floor(progress * 10) - 4);
+      need -= 1;
+    }
+    for (let slot = 0; need > 0; slot += 1) {
+      const spot = findAllySpot(nodes, center);
+      if (!spot) break;
+      nodes.push({
+        id: `pa${slot}`,
+        ...spot,
+        team: 'friendly',
+        strength: Math.max(28, 42 + Math.floor(progress * 10) - 6),
+      });
+      need -= 1;
+    }
+    // 实在挤不下（极少见），才把最弱的普通敌人改编成友军，elite 保留。
+    if (need > 0) {
+      const converts = nodes
+        .filter(node => node.team !== 'friendly' && node.team !== 'neutral' && !eliteIds.has(node.id))
+        .sort((a, b) => (a.strength + (a.shield ?? 0)) - (b.strength + (b.shield ?? 0)))
+        .slice(0, need);
+      for (const recruit of converts) {
+        recruit.team = 'friendly';
+        recruit.core = undefined;
+        recruit.shield = undefined;
+        recruit.personality = undefined;
+        recruit.strength = Math.max(30, 42 + Math.floor(progress * 10) - 4);
+      }
     }
   }
   // 敌我开局能量对齐：骨架里的 power 只是相对权重，直接相加会让后期出现
-  // “两座 40 的菌球对抗四座 50 的堡垒”。按章节给己方一个可操作的下限比例，
+  // “两座 40 的菌球对抗四座 50 的堡垒”。给己方留一个可操作的下限比例，
   // 保留敌方总量优势（需要靠切断、抢中立、集火来翻盘），但不至于开局即崩。
   const hostileTotal = nodes
     .filter(node => node.team !== 'friendly' && node.team !== 'neutral')
     .reduce((sum, node) => sum + node.strength + (node.shield ?? 0), 0);
   const allyNodes = nodes.filter(node => node.team === 'friendly');
   const allyTotal = allyNodes.reduce((sum, node) => sum + node.strength, 0);
-  const floorRatio = 0.82 - Math.min(0.06, (chapterIndex - 1) * 0.008);
+  // 每章只降 1.5%：第二章 0.74（第一章均值 0.77，略难一点），第八章 0.635。
+  // 台阶刻意做小，玩家感觉是“慢慢变紧”，而不是某一章突然打不动。
+  const floorRatio = 0.74 - (chapterIndex - 1) * 0.015;
   if (allyTotal > 0 && allyTotal < hostileTotal * floorRatio) {
     const factor = Math.min(1.9, (hostileTotal * floorRatio) / allyTotal);
     for (const ally of allyNodes) ally.strength = Math.round(ally.strength * factor);
