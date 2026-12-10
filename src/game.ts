@@ -10,6 +10,8 @@ const CUT_REACH = 0.0135;
 /** 能量爆发：双击菌球先付这些能量，换一段出丝与输送的加速窗口。 */
 export const BURST_COST = 14;
 export const BURST_TIME = 5;
+/** 爆发用过之后要等这么久才能再点：敌我都一样，不能靠连连点穿场。 */
+export const BURST_COOLDOWN = 60;
 /** 两次占领间隔在这个秒数内、且不是同一只菌球，才算一次连击。 */
 export const COMBO_WINDOW = 3;
 
@@ -64,6 +66,28 @@ const CLASH_STYLE: Record<Personality, { hold: number; nerve: number }> = {
   vengeful: { hold: 5, nerve: 0.55 },
 };
 
+/**
+ * AI 什么时候才动爆发。敌我共用同一套爆发规则（14 能量 / 5 秒 / 60 秒冷却），
+ * 差别只在「什么时候觉得该点」：
+ * after：开局多少秒之后才会考虑，避免一上来就爆；
+ * need：除了成本之外还要留的能量余量，性格越保守留得越多。
+ */
+const AI_BURST: Record<Personality, { after: number; need: number }> = {
+  // 冲阵型：过 12 秒就敢用，撞硬目标或正面对撞时先手爆。
+  aggressive: { after: 12, need: 4 },
+  // 囤兵型：开局很久都不爆，只在自家挨打、要抢着增援时才动老本。
+  guardian: { after: 26, need: 16 },
+  // 捡漏型：等目标快塌了才爆，抢在别人前面收尾。
+  opportunist: { after: 16, need: 8 },
+  // 记仇型：只在打仇人或跟仇人对撞时爆。
+  vengeful: { after: 21, need: 10 },
+};
+
+/** 各阵营横幅上的称呼，敌方连击也用得上。 */
+const TEAM_LABEL: Record<Team, string> = {
+  friendly: '己方', enemy: '红色病毒', neutral: '中立', violet: '紫色病毒', amber: '琥珀病毒',
+};
+
 export class Game {
   level: LevelDefinition;
   nodes: GameNode[] = [];
@@ -82,6 +106,11 @@ export class Game {
   combo = 0;
   comboBanner = '';
   comboTimer = 0;
+  /** 敌方连击：和玩家同一套规则，只是按阵营分开记、各拿各的奖励。 */
+  enemyCombo = 0;
+  enemyComboBanner = '';
+  enemyComboTimer = 0;
+  enemyComboTeam: Team = 'enemy';
   elapsed = 0;
   onStatus?: (status: GameStatus) => void;
   onSound?: (name: SoundName) => void;
@@ -92,6 +121,8 @@ export class Game {
   private territoryDrain = 0;
   private lastCaptureAt = Number.NEGATIVE_INFINITY;
   private lastCaptureId = '';
+  /** 敌方各阵营各自的连击进度（同一阵营内才连得上）。 */
+  private readonly enemyComboState = new Map<Team, { count: number; at: number; lastId: string }>();
 
   constructor(level: LevelDefinition) {
     this.level = level;
@@ -127,6 +158,11 @@ export class Game {
     this.combo = 0;
     this.comboBanner = '';
     this.comboTimer = 0;
+    this.enemyCombo = 0;
+    this.enemyComboBanner = '';
+    this.enemyComboTimer = 0;
+    this.enemyComboTeam = 'enemy';
+    this.enemyComboState.clear();
     this.lastCaptureAt = Number.NEGATIVE_INFINITY;
     this.lastCaptureId = '';
     this.setStatus('running');
@@ -182,18 +218,26 @@ export class Game {
   /**
    * 能量爆发：双击菌球先付 14 点能量，换 5 秒「出丝更快、输送更密」。
    * 敌我共用同一套规则，只是玩家用双击触发、AI 由性格决定。
+   * 爆发期间不能再点，爆发结束后还要等 60 秒冷却。
    */
   burst(nodeId: string): boolean {
     if (this.status !== 'running') return false;
     const node = this.nodeById(nodeId);
     if (!node || node.team === 'neutral') return false;
     if ((node.burst ?? 0) > 0.2) return false;
+    if ((node.burstCooldown ?? 0) > 0) return false;
     if (node.strength < BURST_COST + 4) return false;
     node.strength -= BURST_COST;
     node.burst = BURST_TIME;
+    node.burstCooldown = BURST_COOLDOWN;
     node.pulse = 1;
     this.onSound?.('send');
     return true;
+  }
+
+  /** 冷却还剩几秒（0 表示随时能点），给界面画冷却环用。 */
+  burstCooldown(nodeId: string): number {
+    return Math.max(0, this.nodeById(nodeId)?.burstCooldown ?? 0);
   }
 
   /** 两个菌球之间是否被菌核挡住，挡住就不能直接连线，只能绕路。 */
@@ -354,17 +398,7 @@ export class Game {
     const tentacle = this.tentacles.find(item => item.id === id);
     if (!tentacle || !this.isActiveLink(tentacle) || actor === 'player' && tentacle.team !== 'friendly') return;
     if (actor === 'player') this.onSound?.('cut');
-    // 玩家在冲突中切己方菌丝 = 全面撤退（原版规则）。
-    // AI 只放弃被切的那一条：否则敌方一碰面就把整片菌丝收回去，看着像被吓退。
-    if (actor === 'player' && this.tentacles.some(link => link.team === tentacle.team && link.state === 'clashing')) {
-      if (actor === 'player') this.onSound?.('retreat');
-      for (const link of this.tentacles) {
-        if (link.team !== tentacle.team || !this.isActiveLink(link)) continue;
-        if (link.state === 'connected') this.startConnectedCut(link, link.id === id ? fraction : 0.5);
-        else this.retractTentacle(link);
-      }
-      return;
-    }
+    // 切哪条就只收哪条：哪怕正在对撞，其他菌丝也照常输送/对峙，不做全队回缩。
     if (tentacle.state === 'connected') this.startConnectedCut(tentacle, fraction);
     else this.retractTentacle(tentacle);
   }
@@ -458,9 +492,14 @@ export class Game {
       this.comboTimer = Math.max(0, this.comboTimer - delta);
       if (this.comboTimer <= 0) this.comboBanner = '';
     }
+    if (this.enemyComboTimer > 0) {
+      this.enemyComboTimer = Math.max(0, this.enemyComboTimer - delta);
+      if (this.enemyComboTimer <= 0) this.enemyComboBanner = '';
+    }
     for (const node of this.nodes) {
       node.pulse = Math.max(0, node.pulse - delta * 1.6);
       if (node.burst) node.burst = Math.max(0, node.burst - delta);
+      if (node.burstCooldown) node.burstCooldown = Math.max(0, node.burstCooldown - delta);
       this.updateNodeTier(node);
       const neutralCanGrow = node.team === 'neutral'
         && (this.level.mechanic === 'spores' || this.level.mechanic === 'singularity' && node.core);
@@ -742,6 +781,7 @@ export class Game {
     }
     this.onSound?.('capture');
     if (team === 'friendly') this.registerCombo(target.id);
+    else this.registerEnemyCombo(target.id, team);
     this.checkOutcome();
   }
 
@@ -768,6 +808,35 @@ export class Game {
     }
     this.comboBanner = `连击 ×${this.combo} · 己方全体 +${bonus}`;
     this.comboTimer = 2.4;
+  }
+
+  /**
+   * 敌方也会打连击：3 秒内拿下两只不同的菌球，就给同阵营所有菌球加能量。
+   * 和玩家完全同一套规则，只是各阵营分开记——紫打紫的，红打红的。
+   */
+  private registerEnemyCombo(nodeId: string, team: Team): void {
+    const state = this.enemyComboState.get(team) ?? { count: 0, at: Number.NEGATIVE_INFINITY, lastId: '' };
+    const chained = this.elapsed - state.at <= COMBO_WINDOW && nodeId !== state.lastId;
+    state.count = chained ? state.count + 1 : 1;
+    state.at = this.elapsed;
+    state.lastId = nodeId;
+    this.enemyComboState.set(team, state);
+    this.enemyCombo = state.count;
+    this.enemyComboTeam = team;
+    if (state.count < 2) {
+      // 单次占领不弹横幅：敌方每拿一格都刷一条红字太吵，连击了再提醒。
+      this.enemyComboBanner = '';
+      this.enemyComboTimer = 0;
+      return;
+    }
+    const bonus = Math.min(8, 1 + state.count);
+    for (const node of this.nodes) {
+      if (node.team !== team) continue;
+      this.receiveEnergy(node, bonus);
+      node.pulse = Math.max(node.pulse, 0.5);
+    }
+    this.enemyComboBanner = `${TEAM_LABEL[team]} 连击 ×${state.count} · 全体 +${bonus}`;
+    this.enemyComboTimer = 2.2;
   }
 
   private recolorOutgoingTentacles(node: GameNode, team: Team): void {
@@ -896,14 +965,23 @@ export class Game {
     const reserveScale = persona === 'aggressive' ? 0.62 : persona === 'guardian' ? 1.45 : 1;
     const reserve = (5 + Math.min(18, threat * 2.2)) * reserveScale;
 
-    // 记仇型会盯住正在进攻自己的菌球；其他性格不记。
-    if (persona === 'vengeful' && incoming.length > 0) {
-      const attacker = incoming
-        .map(link => this.nodeById(link.from))
-        .filter((node): node is GameNode => Boolean(node))
-        .sort((a, b) => b.strength - a.strength)[0];
-      if (attacker) source.grudge = attacker.id;
-    }
+    // 正在打自己的最强那只菌球：记仇型会记成仇人，其他性格只在挨打时临时应对。
+    const attacker = incoming
+      .map(link => this.nodeById(link.from))
+      .filter((node): node is GameNode => Boolean(node))
+      .sort((a, b) => b.strength - a.strength)[0];
+    if (persona === 'vengeful' && attacker) source.grudge = attacker.id;
+    // 挨打也算「打得起来」：敢拼的性格会爆一波反打，而不是干挨。
+    if (attacker) this.maybeAiBurst(source, persona, attacker, false);
+
+    // 已经在朝敌方输送：这是「打得起来」的时机。对手强不强、目标塌没塌，
+    // 由各自的性格去判断要不要点爆发——冲阵型见强敌就爆，捡漏型等残血才爆。
+    const pressing = outgoing
+      .filter(link => link.state === 'connected')
+      .map(link => this.nodeById(link.to))
+      .filter((node): node is GameNode => Boolean(node && node.team !== team))
+      .sort((a, b) => b.strength - a.strength)[0];
+    if (pressing) this.maybeAiBurst(source, persona, pressing, false);
 
     // 对撞时的取舍按性格分开：
     // 攻击型死磕到底；保守型见势不妙就回收能量保菌核；投机型最会见风使舵；
@@ -924,6 +1002,9 @@ export class Game {
         this.cutTentacle(clash.id, 0.6, 'ai');
         return;
       }
+      // 不打算撤的时候，敢拼的性格会顺手点一次爆发：输送提速 1.8 倍，
+      // 抢在对面把能量送满之前把接触点推回去。
+      this.maybeAiBurst(source, persona, rivalSource ?? null, true);
     }
 
     // 菌核危险时回收一条触手，利用逐步返还的能量争取防守时间。
@@ -987,6 +1068,8 @@ export class Game {
       .filter(item => (item.danger > 0 || item.ally.strength < 12) && source.strength > item.ally.strength + 12)
       .sort((a, b) => b.danger - a.danger || a.ally.strength - b.ally.strength)[0];
     if (allyNeed) {
+      // 保守型要抢在自家菌球被打穿前把增援送到，这时候也肯点爆发。
+      this.maybeAiBurst(source, persona, allyNeed.ally, false);
       this.launchTentacle(source, allyNeed.ally);
       return;
     }
@@ -994,9 +1077,47 @@ export class Game {
     if (!best || best.score < -2 || source.strength < reserve + best.cost * 0.45) return;
     const advantage = source.strength + best.support * 8 - best.target.strength;
     if (best.target.team !== 'neutral' && advantage < -8 && best.score < 18) return;
-    // 激进型在关键目标前先点一次爆发，冲刺速度和玩家一样。
-    if (persona === 'aggressive' && (source.burst ?? 0) <= 0 && source.strength > 60) this.burst(source.id);
+    // 出手前一瞬间的爆发判断由性格决定：冲阵型撞硬目标、捡漏型收尾、记仇型找仇人。
+    this.maybeAiBurst(source, persona, best.target, false);
     this.launchTentacle(source, best.target);
+  }
+
+  /** 点不点爆发由性格说了算；不够格就什么也不做。 */
+  private maybeAiBurst(source: GameNode, persona: Personality, target: GameNode | null, clashing: boolean): void {
+    if (this.aiBurstWanted(source, persona, target, clashing)) this.burst(source.id);
+  }
+
+  private aiBurstWanted(
+    source: GameNode,
+    persona: Personality,
+    target: GameNode | null,
+    clashing: boolean,
+  ): boolean {
+    const rule = AI_BURST[persona];
+    // 开局先安静发育：再急的性格也要等够时间，避免一上来就连爆。
+    if (this.elapsed < rule.after) return false;
+    if ((source.burst ?? 0) > 0 || (source.burstCooldown ?? 0) > 0) return false;
+    if (source.strength < BURST_COST + rule.need) return false;
+    switch (persona) {
+      case 'aggressive':
+        // 撞上啃得动的硬目标、正面对撞、或者手里能量很宽裕：都愿意爆一波直接压穿。
+        return clashing || Boolean(target && (target.strength > source.strength * 0.55 || source.strength > 85));
+      case 'guardian': {
+        // 自家菌球正在挨打，或者自己已经掉到危险线：爆一波赶去增援。
+        const allyUnderFire = this.nodes.some(node => node.team === source.team
+          && node.id !== source.id
+          && this.tentacles.some(link => link.to === node.id && link.team !== source.team && this.isActiveLink(link)));
+        return allyUnderFire || source.strength < 45
+          || Boolean(target && target.strength > source.strength && source.strength > 70);
+      }
+      case 'opportunist':
+        // 目标快塌了才补刀，抢在别人之前收下来。
+        if (!target) return false;
+        return target.team === 'neutral' ? target.strength < 12 : target.strength < 22;
+      default:
+        // 记仇型：只对仇人（或跟仇人的对撞）舍得花这笔能量。
+        return Boolean((target && target.id === source.grudge) || clashing && source.grudge);
+    }
   }
 
   private checkOutcome(): void {

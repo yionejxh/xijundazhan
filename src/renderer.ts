@@ -1,3 +1,4 @@
+import { BURST_COOLDOWN } from './game';
 import type { Game } from './game';
 import { CORE_STYLES, paintBackground, type ThemeId } from './theme';
 import type { GameNode, Point, Team } from './types';
@@ -113,35 +114,36 @@ export class Renderer {
     if (this.gestureMode && this.dragPoint) this.drawDragLine(game, time);
     for (const unit of game.units) this.drawUnit(unit, game);
     for (const node of game.nodes) this.drawCell(node, game, time);
-    this.drawComboBanner(game);
+    this.drawComboBanner(game.comboBanner, game.comboTimer, '#ffe89a', 'rgba(255, 226, 130, 0.7)', 0.1);
+    // 敌方连击单独一条，字号小一点、颜色偏红，提醒玩家对面也在攒连击。
+    this.drawComboBanner(game.enemyComboBanner, game.enemyComboTimer, '#ffcab8', 'rgba(255, 138, 116, 0.65)', 0.158, 0.86);
   }
 
   // 连击横幅：占领后短暂出现，告诉玩家连上了几连、拿到了多少奖励。
-  private drawComboBanner(game: Game): void {
-    if (!game.comboBanner || game.comboTimer <= 0) return;
+  private drawComboBanner(text: string, timer: number, tint: string, border: string, yRatio: number, scale = 1): void {
+    if (!text || timer <= 0) return;
     const ctx = this.context;
-    const alpha = Math.min(1, game.comboTimer / 0.55);
-    const fontSize = Math.max(13, this.scale * 0.026);
+    const alpha = Math.min(1, timer / 0.55);
+    const fontSize = Math.max(11, this.scale * 0.026 * scale);
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.font = `700 ${fontSize}px "Microsoft YaHei", Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const text = game.comboBanner;
     const padX = fontSize * 0.7;
     const padY = fontSize * 0.42;
     const width = ctx.measureText(text).width + padX * 2;
     const height = fontSize + padY * 2;
     const x = this.cssWidth / 2;
-    const y = this.cssHeight * 0.1;
+    const y = this.cssHeight * yRatio;
     ctx.beginPath();
     ctx.roundRect(x - width / 2, y - height / 2, width, height, height * 0.42);
     ctx.fillStyle = 'rgba(9, 20, 26, 0.74)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 226, 130, 0.7)';
+    ctx.strokeStyle = border;
     ctx.lineWidth = Math.max(1, fontSize * 0.07);
     ctx.stroke();
-    ctx.fillStyle = '#ffe89a';
+    ctx.fillStyle = tint;
     ctx.fillText(text, x, y + fontSize * 0.04);
     ctx.restore();
   }
@@ -452,20 +454,84 @@ export class Renderer {
       ctx.fill();
     }
     if (link.state === 'clashing') {
-      // 对撞火花也用便宜的叠加光晕，避免每帧一次阴影模糊。
-      const clashX = xAt(progress) * this.cssWidth;
-      const clashY = yAt(progress) * this.cssHeight;
-      ctx.globalAlpha = 0.35;
-      ctx.fillStyle = '#fff6b0';
+      this.drawClashSpark(xAt(progress) * this.cssWidth, yAt(progress) * this.cssHeight, time, link.id);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 对撞火花：暖色光晕 + 冲击环 + 旋转星芒 + 溅射火星。
+   * 刻意不用 'lighter'：浅色雪景里叠加会直接糊成一团白雾，暖色全被冲掉；
+   * 用普通合成配半透明暖色，深浅两套主题下都能看出「这是撞出来的火花」。
+   */
+  private drawClashSpark(x: number, y: number, time: number, seed: number): void {
+    const ctx = this.context;
+    const unit = this.scale * 0.013;
+    const beat = 0.86 + 0.14 * Math.sin(time * 9.4 + seed * 1.7);
+    ctx.save();
+
+    // 光晕：中心热、边缘冷，浅色背景上也看得出是橙色的热度。
+    const halo = ctx.createRadialGradient(x, y, unit * 0.2, x, y, unit * 3.4);
+    halo.addColorStop(0, `rgba(255, 208, 112, ${(0.62 * beat).toFixed(3)})`);
+    halo.addColorStop(0.42, 'rgba(255, 138, 48, 0.3)');
+    halo.addColorStop(1, 'rgba(255, 120, 40, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(x, y, unit * 3.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 冲击环：一圈随呼吸微微张开的亮边，接触瞬间才有的「炸一下」。
+    ctx.globalAlpha = 0.5 * beat;
+    ctx.strokeStyle = '#ffb457';
+    ctx.lineWidth = Math.max(1, unit * 0.16);
+    ctx.beginPath();
+    ctx.arc(x, y, unit * (1.5 + 0.5 * beat), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 星芒：四条长短交错的尖刺慢慢旋转，尖端细、根部亮。
+    ctx.translate(x, y);
+    ctx.rotate(time * 1.6 + seed * 0.6);
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = '#ff8a2e';
+    for (let index = 0; index < 4; index += 1) {
+      const reach = (index % 2 === 0 ? 3.6 : 2.3) * beat;
+      ctx.rotate(Math.PI / 2);
       ctx.beginPath();
-      ctx.arc(clashX, clashY, this.scale * 0.03, 0, Math.PI * 2);
+      ctx.moveTo(0, -unit * 0.2);
+      ctx.lineTo(unit * reach, 0);
+      ctx.lineTo(0, unit * 0.2);
+      ctx.closePath();
       ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = '#fff5ae';
+      // 尖刺根部再压一层亮黄，看着像有热核在往外喷。
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = '#ffe9a6';
       ctx.beginPath();
-      ctx.arc(clashX, clashY, this.scale * 0.012, 0, Math.PI * 2);
+      ctx.moveTo(0, -unit * 0.1);
+      ctx.lineTo(unit * reach * 0.42, 0);
+      ctx.lineTo(0, unit * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = '#ff8a2e';
+    }
+
+    // 火星：六颗绕着接触点乱飞，半径用 sin 呼吸，像迸出来的碎屑。
+    for (let index = 0; index < 6; index += 1) {
+      const angle = time * (1.25 + index * 0.29) + index * 1.7 + seed;
+      const reach = unit * (1.7 + 1.6 * Math.abs(Math.sin(time * 3.1 + index * 0.9)));
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = index % 2 === 0 ? '#ffb03a' : '#fff0b8';
+      ctx.beginPath();
+      ctx.arc(Math.cos(angle) * reach, Math.sin(angle) * reach, unit * 0.26, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // 白热核心：最后压一颗小小的实心点，是整团火花最亮的地方。
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#fffdf0';
+    ctx.beginPath();
+    ctx.arc(0, 0, unit * 0.58 * beat, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -705,6 +771,24 @@ export class Renderer {
       ctx.lineWidth = Math.max(2, radius * 0.05);
       ctx.beginPath();
       ctx.arc(x, y, radius * 1.46, -time * 1.5, -time * 1.5 + Math.PI * 1.15);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 爆发冷却：己方菌球外圈一段慢慢补齐的暗环，没补齐就点不了爆发。
+    const cooling = node.burstCooldown ?? 0;
+    if (node.team === 'friendly' && cooling > 0 && (node.burst ?? 0) <= 0) {
+      const ready = 1 - Math.min(1, cooling / BURST_COOLDOWN);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(12, 24, 32, 0.28)';
+      ctx.lineWidth = Math.max(1.8, radius * 0.085);
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 1.34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = '#7fe3ff';
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 1.34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ready);
       ctx.stroke();
       ctx.restore();
     }

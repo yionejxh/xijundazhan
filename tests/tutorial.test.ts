@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game } from '../src/game';
-import { TUTORIAL_TOPICS, pickTopic } from '../src/tutorial';
+import { TUTORIAL_QUIET_FROM, TUTORIAL_TOPICS, pickTopic } from '../src/tutorial';
 import type { CoreSeed, LevelDefinition, NodeSeed } from '../src/types';
 
 function level(nodes: NodeSeed[], cores: CoreSeed[] = []): LevelDefinition {
@@ -119,7 +119,7 @@ describe('教程主题', () => {
     expect(topic('territory').when(game, 5)).toBe(true);
   });
 
-  it('对撞发生后才讲全面撤退', () => {
+  it('对撞发生后才讲局部撤退', () => {
     const game = new Game(level([
       { id: 'c0', x: 0.2, y: 0.5, team: 'friendly', strength: 40 },
       { id: 'c1', x: 0.8, y: 0.5, team: 'enemy', strength: 40 },
@@ -157,5 +157,26 @@ describe('教程主题', () => {
     expect(topic('combo').when(game, 1)).toBe(false);
     game.combo = 2;
     expect(topic('combo').when(game, 1)).toBe(true);
+  });
+
+  it('第二章起只弹必要教程，地形之类的提示不再打断玩家', () => {
+    const withCore = new Game(level([
+      { id: 'c0', x: 0.2, y: 0.5, team: 'friendly', strength: 30 },
+      { id: 'c1', x: 0.8, y: 0.5, team: 'enemy', strength: 30 },
+    ], [{ id: 'k1', x: 0.5, y: 0.3, radius: 0.05 }]));
+    // 必要主题都已经看过，剩下的只有地形这种「看一眼就懂」的提示。
+    const seen = new Set(['basics', 'cut', 'burst', 'combo', 'clash']);
+    expect(pickTopic(TUTORIAL_TOPICS, seen, withCore, TUTORIAL_QUIET_FROM - 1)?.id).toBe('cores');
+    expect(pickTopic(TUTORIAL_TOPICS, seen, withCore, TUTORIAL_QUIET_FROM)).toBeUndefined();
+
+    // 但真正必要的主题（对撞）第一次遇到时照样会讲。
+    const clash = new Game(level([
+      { id: 'c0', x: 0.2, y: 0.5, team: 'friendly', strength: 40 },
+      { id: 'c1', x: 0.8, y: 0.5, team: 'enemy', strength: 40 },
+    ]));
+    clash.connect('c0', 'c1');
+    clash.tentacles[0].state = 'clashing';
+    const withoutClash = new Set(['basics', 'cut', 'burst', 'combo']);
+    expect(pickTopic(TUTORIAL_TOPICS, withoutClash, clash, TUTORIAL_QUIET_FROM)?.id).toBe('clash');
   });
 });

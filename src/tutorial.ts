@@ -127,7 +127,7 @@ export const TUTORIAL_TOPICS: TutorialTopic[] = [
     'personality', '病毒性格', 60,
     (game, levelIndex) => levelIndex >= 3 && hostileNodes(game).length >= 2,
     '病毒也有性格',
-    '右上角徽章：攻=猛冲，守=囤兵，机=捡漏，仇=记仇。攻的要早切，守的先围，仇的别反复惹。',
+    '右上角徽章：攻=猛冲，守=囤兵，机=捡漏，仇=记仇。它们也会攒连击、开爆发——爆发各自等冷却，时机随性格不同：攻的早、守的晚。攻的要早切，守的先围，仇的别反复惹。',
   ),
   note(
     'shield', '护膜', 58,
@@ -145,22 +145,31 @@ export const TUTORIAL_TOPICS: TutorialTopic[] = [
     'clash', '菌丝对撞', 54,
     game => game.tentacles.some(link => link.state === 'clashing'),
     '菌丝对撞了',
-    '两条菌丝撞在一起会互相消耗。这时切断己方菌丝就是全面撤退：所有己方菌丝一起回收，能量逐步退回菌球。',
+    '两条菌丝撞在一起会互相消耗。想抽身就切掉这一条：切哪条只收哪条，其他菌丝照常输送和对峙。',
   ),
   note(
     'burst', '能量爆发', 66,
     (game, levelIndex) => levelIndex >= 1 && friendlyNodes(game).length > 0,
     '双击菌球可以爆发',
-    '双击自己的菌球：花 14 点能量，接下来 5 秒它出手更快、菌丝长得更快。抢关键菌球时很好用。',
+    '双击自己的菌球：花 14 点能量，接下来 5 秒它出手更快、菌丝长得更快。用过要等 60 秒冷却（菌球外圈的环会慢慢补齐），抢关键菌球时留着用。',
     { nodeId: 'c0' },
   ),
   note(
     'combo', '连击奖励', 64,
     game => game.combo >= 2,
     '连击会奖励能量',
-    '3 秒内连续占领两只不同的菌球就算连击：连击越高，全体己方菌球分到的奖励能量越多。同一只菌球反复易手不算连击。',
+    '3 秒内连续占领两只不同的菌球就算连击：连击越高，全体己方菌球分到的奖励能量越多。同一只菌球反复易手不算连击——敌方也会这么打。',
   ),
 ];
+
+/** 从这一关开始收敛提示：第一章（前 20 关）把该讲的知识都讲完，之后专心玩。 */
+export const TUTORIAL_QUIET_FROM = 20;
+
+/**
+ * 后段关卡只保留「不知道就没法玩」的主题：基础操作、切割、爆发、连击、对撞。
+ * 地形、颜色、护膜、领地这类看一眼就懂的提示不再中途打断。
+ */
+const ESSENTIAL_TOPICS = new Set(['basics', 'cut', 'burst', 'combo', 'clash']);
 
 /** 从还没看过的主题里挑优先级最高的一个；看过的永远不会再弹。 */
 export function pickTopic(
@@ -169,8 +178,11 @@ export function pickTopic(
   game: Game,
   levelIndex: number,
 ): TutorialTopic | undefined {
+  const quiet = levelIndex >= TUTORIAL_QUIET_FROM;
   return topics
-    .filter(item => !seen.has(item.id) && item.when(game, levelIndex))
+    .filter(item => !seen.has(item.id)
+      && (!quiet || ESSENTIAL_TOPICS.has(item.id))
+      && item.when(game, levelIndex))
     .sort((a, b) => b.priority - a.priority)[0];
 }
 

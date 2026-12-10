@@ -141,7 +141,7 @@ describe('对撞', () => {
     game.nodeById('c')!.strength = 2;
     (game as unknown as { thinkEnemy: (node: unknown) => void }).thinkEnemy(game.nodeById('c'));
     expect(enemy.state).toBe('retracting');
-    // 以前这里会触发全面撤退，连增援线一起收回去。
+    // 以前这里会触发全面撤退，连增援线一起收回去；现在只丢被切的那条。
     expect(ally.state).toBe('connected');
   });
 
@@ -184,7 +184,7 @@ describe('改道', () => {
 });
 
 describe('敌我规则一致', () => {
-  it('玩家在冲突中切己方菌丝仍然是全面撤退', () => {
+  it('玩家切对撞的那条只收那一条，支援线照常输送', () => {
     const game = new Game({
       ...level([
         { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 120 },
@@ -204,9 +204,9 @@ describe('敌我规则一致', () => {
     expect(clash.state).toBe('clashing');
     expect(support.state).toBe('connected');
     game.cutTentacle(clash.id, 0.5, 'player');
-    // 全面撤退：对撞的那条整条回收，已连通的支援线按切口回收能量。
+    // 只收被切的那一条：支援线继续连通，不会被连坐。
     expect(clash.state).toBe('retracting');
-    expect(support.state).not.toBe('connected');
+    expect(support.state).toBe('connected');
     expect(a).toBeTruthy();
   });
 });

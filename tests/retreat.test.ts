@@ -30,8 +30,8 @@ function makeLinks(game: Game): [typeof game.tentacles[number], typeof game.tent
   return [first, second];
 }
 
-describe('冲突时切割己方触手', () => {
-  it('所有己方触手整条回缩，而不是只切割命中的那条/那段', () => {
+describe('切割己方触手', () => {
+  it('切哪条只收哪条：对撞中的其他触手不受牵连', () => {
     const game = new Game(level);
     const [clashing, other] = makeLinks(game);
     clashing.state = 'clashing';
@@ -41,29 +41,29 @@ describe('冲突时切割己方触手', () => {
 
     game.cutTentacle(other.id, 0.5);
 
+    // 被切的那条开始回收，正在对撞的那条继续对峙。
+    expect(other.state === 'retracting' || other.state === 'cutting').toBe(true);
+    expect(clashing.state).toBe('clashing');
     const friendly = game.tentacles.filter(link => link.team === 'friendly');
-    expect(friendly.length).toBeGreaterThanOrEqual(2);
-    // 全部触手都在撤离：连接中的走 cutting（切口两侧能量逐步各回各家），其余直接回缩。
-    expect(friendly.every(link => link.state === 'retracting' || link.state === 'cutting')).toBe(true);
-    expect(friendly.some(link => link.state === 'connected' || link.state === 'clashing' || link.state === 'extending')).toBe(false);
-    expect(sounds).toContain('retreat');
+    expect(friendly).toHaveLength(2);
+    expect(sounds).toContain('cut');
+    expect(sounds).not.toContain('retreat');
   });
 
-  it('回缩后菌丝清空并把能量返还起点菌球', () => {
+  it('回缩后把这条触手的能量返还起点菌球，其余触手保留', () => {
     const game = new Game(level);
     const [clashing, other] = makeLinks(game);
-    clashing.state = 'clashing';
-    clashing.displayFraction = 0.5;
-    const before = game.nodeById('b')!.strength;
+    const before = game.nodeById('a')!.strength;
 
     game.cutTentacle(clashing.id, 0.4);
     for (let step = 0; step < 120; step += 1) game.update(1 / 60);
 
-    expect(game.tentacles.filter(link => link.team === 'friendly')).toHaveLength(0);
-    expect(game.nodeById('b')!.strength).toBeGreaterThan(before);
+    expect(game.tentacles).toHaveLength(1);
+    expect(game.tentacles[0]).toBe(other);
+    expect(game.nodeById('a')!.strength).toBeGreaterThan(before);
   });
 
-  it('敌方触手不参与己方全面撤退', () => {
+  it('敌方触手不受己方操作影响', () => {
     const game = new Game(level);
     const [clashing] = makeLinks(game);
     clashing.state = 'clashing';

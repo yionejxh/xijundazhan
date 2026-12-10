@@ -38,6 +38,8 @@ export interface GameNode extends NodeSeed {
   grudge?: string;
   /** 能量爆发的剩余秒数，>0 时出丝和输送都更快。 */
   burst?: number;
+  /** 爆发冷却剩余秒数，>0 时不能再点。 */
+  burstCooldown?: number;
 }
 
 export interface Unit extends Point {

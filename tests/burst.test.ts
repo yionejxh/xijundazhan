@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BURST_COST, BURST_TIME, COMBO_WINDOW, Game } from '../src/game';
+import {
+  BURST_COOLDOWN, BURST_COST, BURST_TIME, COMBO_WINDOW, Game,
+} from '../src/game';
+import type { GameNode, Personality } from '../src/types';
 import type { LevelDefinition } from '../src/types';
 
 function makeLevel(): LevelDefinition {
@@ -62,6 +65,25 @@ describe('能量爆发', () => {
     run(boosted, BURST_TIME + 0.5);
     expect(boosted.nodeById('a')!.burst).toBe(0);
   });
+
+  it('爆发之后要等 60 秒冷却，冷却走完才能再点', () => {
+    const game = new Game(makeLevel());
+    const source = game.nodeById('a')!;
+    expect(game.burst('a')).toBe(true);
+    expect(game.burstCooldown('a')).toBe(BURST_COOLDOWN);
+
+    // 5 秒加速窗口结束，但冷却还远没走完：仍然点不了。
+    run(game, BURST_TIME + 1);
+    source.strength = 200;
+    expect(game.burstCooldown('a')).toBeGreaterThan(0);
+    expect(game.burst('a')).toBe(false);
+
+    // 冷却走完后恢复可用。
+    run(game, BURST_COOLDOWN);
+    source.strength = 200;
+    expect(game.burstCooldown('a')).toBe(0);
+    expect(game.burst('a')).toBe(true);
+  });
 });
 
 describe('连击奖励', () => {
@@ -104,5 +126,105 @@ describe('连击奖励', () => {
     capture(game, 'c');
     expect(game.combo).toBe(1);
     expect(game.comboBanner).toBe('占领');
+  });
+});
+
+describe('敌方也会爆发与连击', () => {
+  const shapes = (personality: Personality): LevelDefinition => ({
+    id: 'ai-skill', name: 'AI 技能', chapter: '测试', chapterId: 'test', process: 1,
+    mechanic: 'classic', description: '',
+    nodes: [
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 80 },
+      { id: 'b', x: 0.5, y: 0.5, team: 'enemy', strength: 120, personality },
+      { id: 'c', x: 0.8, y: 0.5, team: 'enemy', strength: 15, personality },
+    ],
+  });
+
+  const wanted = (
+    game: Game, source: GameNode, persona: Personality, target: GameNode | null, clashing = false,
+  ): boolean => (game as unknown as {
+    aiBurstWanted: (s: GameNode, p: Personality, t: GameNode | null, c: boolean) => boolean;
+  }).aiBurstWanted(source, persona, target, clashing);
+
+  it('开局一段时间内所有性格都先不爆发', () => {
+    const game = new Game(shapes('aggressive'));
+    const foe = game.nodeById('b')!;
+    const target = game.nodeById('a')!;
+    for (const persona of ['aggressive', 'guardian', 'opportunist', 'vengeful'] as Personality[]) {
+      expect(wanted(game, foe, persona, target, false)).toBe(false);
+      expect(wanted(game, foe, persona, target, true)).toBe(false);
+    }
+  });
+
+  it('等够了时间还要看时机：四种性格各有各的出手条件', () => {
+    const game = new Game(shapes('aggressive'));
+    const foe = game.nodeById('b')!;
+    const hard = game.nodeById('a')!;
+    const weak = game.nodeById('c')!;
+
+    game.elapsed = 13;
+    expect(wanted(game, foe, 'aggressive', hard, false)).toBe(true);
+    expect(wanted(game, foe, 'guardian', hard, false)).toBe(false);
+    // 保守型不到 26 秒根本不动老本；到了以后也只在危险线附近才爆。
+    game.elapsed = 27;
+    foe.strength = 40;
+    expect(wanted(game, foe, 'guardian', hard, false)).toBe(true);
+    foe.strength = 120;
+    expect(wanted(game, foe, 'guardian', hard, false)).toBe(false);
+    // 投机型不啃硬骨头，只对残血目标补刀。
+    expect(wanted(game, foe, 'opportunist', hard, false)).toBe(false);
+    expect(wanted(game, foe, 'opportunist', weak, false)).toBe(true);
+  });
+
+  it('记仇型只对仇人舍得爆发', () => {
+    const game = new Game(shapes('vengeful'));
+    const foe = game.nodeById('b')!;
+    const grudge = game.nodeById('c')!;
+    game.elapsed = 30;
+    foe.grudge = grudge.id;
+    expect(wanted(game, foe, 'vengeful', grudge, false)).toBe(true);
+    expect(wanted(game, foe, 'vengeful', game.nodeById('a')!, false)).toBe(false);
+  });
+
+  it('真打起来的时候，攻击型会开爆发反打', () => {
+    const game = new Game({
+      id: 'stage-ai-burst', name: 'AI 反打', chapter: '测试', chapterId: 'test', process: 1,
+      mechanic: 'classic', description: '',
+      nodes: [
+        { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 160 },
+        { id: 'b', x: 0.7, y: 0.5, team: 'enemy', strength: 200, personality: 'aggressive' },
+      ],
+    });
+    game.connect('a', 'b');
+    let bursted = false;
+    for (let frame = 0; frame < 60 * 25 && game.status === 'running'; frame += 1) {
+      game.update(1 / 60);
+      if ((game.nodeById('b')!.burstCooldown ?? 0) > 0) {
+        bursted = true;
+        break;
+      }
+    }
+    expect(bursted).toBe(true);
+  });
+
+  it('AI 连击同样给全阵营加能量，但和玩家的连击分开记', () => {
+    const game = new Game(shapes('aggressive'));
+    const grab = (id: string, team: string): void => {
+      (game as unknown as { captureNode: (node: GameNode, team: string) => void })
+        .captureNode(game.nodeById(id), team);
+    };
+    grab('a', 'enemy');
+    expect(game.enemyCombo).toBe(1);
+    expect(game.combo).toBe(0);
+
+    const before = game.nodeById('b')!.strength;
+    game.elapsed += 1;
+    grab('c', 'enemy');
+    expect(game.enemyCombo).toBe(2);
+    expect(game.enemyComboBanner).toContain('连击');
+    // 奖励发到了同阵营的菌球上。
+    expect(game.nodeById('b')!.strength).toBeGreaterThan(before);
+    // 玩家自己的连击没有被敌方占领触发。
+    expect(game.combo).toBe(0);
   });
 });
