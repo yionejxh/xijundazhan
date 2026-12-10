@@ -156,15 +156,29 @@ function applyTheme(): void {
   audio.setSeason(brand.season);
 }
 
+// 这些文本每帧都会算，但绝大多数时候值没变：只在真的变了才碰 DOM，
+// 否则每帧都触发一次样式重算，画面会一顿一顿的。
+const hudCache = { level: '', status: '', timer: '', stage: '', tipHidden: false };
+
+function setText(element: HTMLElement, key: 'level' | 'status' | 'timer' | 'stage', text: string): void {
+  if (hudCache[key] === text) return;
+  hudCache[key] = text;
+  element.textContent = text;
+}
+
 function updateHud(): void {
   const friendly = game.nodes.filter(node => node.team === 'friendly').length;
   const hostile = game.nodes.filter(node => node.team !== 'friendly').length;
-  ui.level.textContent = `${game.level.chapter} · 进程 ${game.level.process} · ${game.level.name}`;
-  ui.status.textContent = `己方 ${friendly} · 敌方 ${hostile}`;
+  setText(ui.level, 'level', `${game.level.chapter} · 进程 ${game.level.process} · ${game.level.name}`);
+  setText(ui.status, 'status', `己方 ${friendly} · 敌方 ${hostile}`);
   const seconds = Math.floor(game.elapsed);
-  ui.timer.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  ui.stage.textContent = `STAGE ${String(currentIndex + 1).padStart(3, '0')}`;
-  ui.tip.hidden = tutorial.visible || game.tentacles.length > 0 || game.elapsed > 8;
+  setText(ui.timer, 'timer', `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`);
+  setText(ui.stage, 'stage', `STAGE ${String(currentIndex + 1).padStart(3, '0')}`);
+  const hideTip = tutorial.visible || game.tentacles.length > 0 || game.elapsed > 8;
+  if (hideTip !== hudCache.tipHidden) {
+    hudCache.tipHidden = hideTip;
+    ui.tip.hidden = hideTip;
+  }
   // 战况压力驱动音乐：敌群越多、菌丝越密、发生对撞，配器越紧张。
   const hostiles = game.nodes.filter(node => node.team !== 'friendly' && node.team !== 'neutral').length;
   const activeLinks = game.tentacles.filter(link => link.team === 'friendly' && link.state !== 'retracting').length;
@@ -228,9 +242,21 @@ document.addEventListener('click', event => {
   if (event.target instanceof HTMLElement && event.target.closest('button')) audio.play('button');
 });
 let last = performance.now();
+// 掉帧积分：持续慢就降一档画布分辨率（手机上高像素比屏最容易卡）。
+let slowScore = 0;
 function frame(now: number): void {
-  const delta = Math.min(Math.max((now - last) / 1000, 0), 0.08);
+  const raw = (now - last) / 1000;
+  const delta = Math.min(Math.max(raw, 0), 0.08);
   last = now;
+  if (game.status === 'running' && raw > 0.026 && raw < 0.2) {
+    slowScore += raw;
+    if (slowScore > 1.5) {
+      slowScore = 0;
+      renderer.lowerQuality(1.25);
+    }
+  } else if (raw < 0.02) {
+    slowScore = Math.max(0, slowScore - raw * 0.4);
+  }
   // 归一化坐标要换算成屏幕真实距离（菌核阻挡、领地判定都依赖它）。
   game.aspect = renderer.width / Math.max(1, renderer.height);
   if (game.status === 'running') game.update(delta);

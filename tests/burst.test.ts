@@ -65,46 +65,43 @@ describe('能量爆发', () => {
 });
 
 describe('连击奖励', () => {
-  it('窗口内连续占领两个菌球会给全体己方加能量', () => {
+  // 直接触发占领，时间点由测试控制，不受输送速度影响。
+  const capture = (game: Game, id: string): void => {
+    (game as unknown as { captureNode: (node: unknown, team: string) => void })
+      .captureNode(game.nodeById(id), 'friendly');
+  };
+
+  it('3 秒内拿下两只不同的菌球才算连击，并给全体己方加能量', () => {
     const game = new Game(makeLevel());
     const author = game.nodeById('a')!;
-
-    game.connect('a', 'b');
-    game.tentacles[0].state = 'connected';
-    game.tentacles[0].length = game.tentacles[0].requiredLength;
-    run(game, 6);
-    expect(game.nodeById('b')!.team).toBe('friendly');
+    capture(game, 'b');
     expect(game.combo).toBe(1);
-
+    expect(game.comboBanner).toBe('占领');
     const beforeBonus = game.nodeById('b')!.strength;
-    game.connect('a', 'c');
-    const link = game.tentacles[game.tentacles.length - 1];
-    link.state = 'connected';
-    link.length = link.requiredLength;
-    run(game, 6);
 
-    expect(game.nodeById('c')!.team).toBe('friendly');
+    game.elapsed += 1.5;
+    capture(game, 'c');
     expect(game.combo).toBe(2);
     expect(game.comboBanner).toContain('连击');
-    // 连击奖励发给了刚占下的菌球（它当时能量最低，拿得最明显）。
+    // 奖励发给了刚占下的菌球（它当时能量最低，拿得最明显）。
     expect(game.nodeById('b')!.strength).toBeGreaterThan(beforeBonus);
     expect(author.team).toBe('friendly');
   });
 
-  it('超过 8 秒窗口就重新计数', () => {
+  it('同一只菌球反复易手不算连击', () => {
     const game = new Game(makeLevel());
-    game.connect('a', 'b');
-    game.tentacles[0].state = 'connected';
-    game.tentacles[0].length = game.tentacles[0].requiredLength;
-    run(game, 6);
+    capture(game, 'b');
+    game.elapsed += 0.5;
+    capture(game, 'b');
     expect(game.combo).toBe(1);
+    expect(game.comboBanner).toBe('占领');
+  });
 
-    game.elapsed += COMBO_WINDOW + 2;
-    game.connect('a', 'c');
-    const link = game.tentacles[game.tentacles.length - 1];
-    link.state = 'connected';
-    link.length = link.requiredLength;
-    run(game, 6);
+  it('超过 3 秒窗口就重新计数', () => {
+    const game = new Game(makeLevel());
+    capture(game, 'b');
+    game.elapsed += COMBO_WINDOW + 0.5;
+    capture(game, 'c');
     expect(game.combo).toBe(1);
     expect(game.comboBanner).toBe('占领');
   });

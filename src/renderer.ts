@@ -33,6 +33,12 @@ export class Renderer {
   private previewChecked = 0;
   /** 场景风格：雪天（默认）或微观。背景与菌核配色随它切换。 */
   theme: ThemeId = 'snow';
+  /** 菌球上的径向渐变按「id + 半径」缓存：形状不动，没必要每帧重建并重新解析颜色。 */
+  private gradientCache = new Map<string, CanvasGradient>();
+  /** 菌丝折线的采样点，跨帧复用，避免每帧上千个临时对象。 */
+  private sampleBuffer = new Float64Array(0);
+  /** 设备像素比上限：持续掉帧时会降一档，先保住流畅。 */
+  private qualityCap = 2;
   /** 菌丝管身上的能量数字，默认显示，可在底栏关掉（关掉后靠数能量块）。 */
   showEnergy = true;
 
@@ -47,16 +53,37 @@ export class Renderer {
   resize(): void {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const ratio = Math.min(window.devicePixelRatio || 1, this.qualityCap);
     this.cssWidth = rect.width;
     this.cssHeight = rect.height;
     this.scale = Math.min(rect.width, rect.height);
+    // 尺寸变了，缓存的渐变坐标就失效了。
+    this.gradientCache.clear();
     const width = Math.round(rect.width * ratio);
     const height = Math.round(rect.height * ratio);
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
     }
+  }
+
+  private cachedGradient(key: string, make: () => CanvasGradient): CanvasGradient {
+    const cached = this.gradientCache.get(key);
+    if (cached) return cached;
+    const created = make();
+    this.gradientCache.set(key, created);
+    return created;
+  }
+
+  /**
+   * 降一档分辨率：手机上高像素比屏是掉帧的主因，先保证流畅，画面略糊一点也比一顿一顿好。
+   * 只会往下降，不会回升，避免在临界点来回抖。
+   */
+  lowerQuality(cap: number): void {
+    if (cap >= this.qualityCap) return;
+    this.qualityCap = cap;
+    this.gradientCache.clear();
+    this.resize();
   }
 
   clientToBoard(clientX: number, clientY: number): Point {
@@ -77,7 +104,7 @@ export class Renderer {
     const ratio = this.canvas.width / this.cssWidth;
     const time = game.elapsed;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    paintBackground(this.theme, ctx, this.cssWidth, this.cssHeight, this.scale, time);
+    paintBackground(this.theme, ctx, this.cssWidth, this.cssHeight, this.scale, time, ratio);
     this.drawTerritories(game, time);
     this.drawCores(game, time);
     // 切割预览画在菌丝下面：金色轮廓围在管身外侧，不挡住管上的能量数字。
@@ -254,13 +281,50 @@ export class Renderer {
       ]]
       : [[0, progress]];
 
+    const drawnSpan = Math.max(0.001, ...ranges.map(([, end]) => end));
+    // 整条菌丝的采样点每帧只算一遍：描边、能量块、箭头都复用，
+    // 采样直接写进复用的 Float64Array，避免每秒上万个小对象把 GC 拖起来。
+    const samples = Math.max(2, Math.ceil(drawnSpan * 90));
+    const need = (samples + 1) * 2;
+    if (this.sampleBuffer.length < need) this.sampleBuffer = new Float64Array(need);
+    const buffer = this.sampleBuffer;
+    for (let index = 0; index <= samples; index += 1) {
+      const point = tentaclePoint(from, to, link.from, link.to, drawnSpan * index / samples, time);
+      buffer[index * 2] = point.x;
+      buffer[index * 2 + 1] = point.y;
+    }
+    const sampleAt = (t: number): number => {
+      const ratio = Math.max(0, Math.min(1, t / drawnSpan));
+      return ratio * samples;
+    };
+    const xAt = (t: number): number => {
+      const position = sampleAt(t);
+      const index = Math.min(samples - 1, Math.floor(position));
+      const frac = position - index;
+      return buffer[index * 2] + (buffer[index * 2 + 2] - buffer[index * 2]) * frac;
+    };
+    const yAt = (t: number): number => {
+      const position = sampleAt(t);
+      const index = Math.min(samples - 1, Math.floor(position));
+      const frac = position - index;
+      return buffer[index * 2 + 1] + (buffer[index * 2 + 3] - buffer[index * 2 + 1]) * frac;
+    };
+
     const strokeRanges = (style: string, lineWidth: number, alpha = 1): void => {
       ctx.strokeStyle = style;
       ctx.lineWidth = lineWidth;
       ctx.globalAlpha = alpha;
       for (const [start, end] of ranges) {
         if (Math.abs(end - start) <= 0.001) continue;
-        this.traceTentacle(link, from, to, start, end, time);
+        ctx.beginPath();
+        ctx.moveTo(xAt(start) * this.cssWidth, yAt(start) * this.cssHeight);
+        const firstIndex = Math.ceil(start / drawnSpan * samples);
+        const lastIndex = Math.floor(end / drawnSpan * samples);
+        for (let index = firstIndex; index <= lastIndex; index += 1) {
+          if (index < 0 || index > samples) continue;
+          ctx.lineTo(buffer[index * 2] * this.cssWidth, buffer[index * 2 + 1] * this.cssHeight);
+        }
+        ctx.lineTo(xAt(end) * this.cssWidth, yAt(end) * this.cssHeight);
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
@@ -269,13 +333,12 @@ export class Renderer {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.shadowColor = color.glow;
-    ctx.shadowBlur = this.scale * (0.022 + energy * 0.014);
+    // 以前外发光用 shadowBlur，长折线一帧要模糊好几十像素，是卡顿大户；
+    // 改成一条更宽的半透明描边，观感接近，代价低得多。
+    strokeRanges(color.glow, width * 3.4, 0.35);
     strokeRanges('#0b1018', width * 2.1);
-    ctx.shadowBlur = this.scale * 0.01;
     strokeRanges(color.dark, width * 1.42);
     // 管腔留出半透明底色，让里面的腔室透出来，不再是一整块实心长条。
-    ctx.shadowBlur = 0;
     strokeRanges(color.core, width * 0.92, 0.42);
 
     // 能量块：1 点能量画一颗，块数和管身上的数字严格一致，数块就能读出能量。
@@ -294,16 +357,18 @@ export class Renderer {
       for (let index = 0; index < count; index += 1) {
         const distance = (index + 0.5) * slot;
         const t = start + (end - start) * distance / Math.max(1, rangeLength);
-        const point = tentaclePoint(from, to, link.from, link.to, t, time);
-        const before = tentaclePoint(from, to, link.from, link.to, Math.max(0, t - 0.004), time);
-        const after = tentaclePoint(from, to, link.from, link.to, Math.min(1, t + 0.004), time);
-        const angle = Math.atan2((after.y - before.y) * this.cssHeight, (after.x - before.x) * this.cssWidth);
+        const pointX = xAt(t);
+        const pointY = yAt(t);
+        const angle = Math.atan2(
+          (yAt(Math.min(1, t + 0.004)) - yAt(Math.max(0, t - 0.004))) * this.cssHeight,
+          (xAt(Math.min(1, t + 0.004)) - xAt(Math.max(0, t - 0.004))) * this.cssWidth,
+        );
         // 每 5 颗亮一颗，方便快速数出能量。
         const milestone = (index + 1) % 5 === 0;
         const breathe = 0.9 + 0.1 * Math.sin(time * 2.2 + index * 0.8 + link.id);
         const height = blockHeight * breathe;
         ctx.save();
-        ctx.translate(point.x * this.cssWidth, point.y * this.cssHeight);
+        ctx.translate(pointX * this.cssWidth, pointY * this.cssHeight);
         ctx.rotate(angle);
         ctx.beginPath();
         ctx.roundRect(-blockLength * 0.6, -height * 0.66, blockLength * 1.2, height * 1.32, height * 0.42);
@@ -312,10 +377,16 @@ export class Renderer {
         ctx.beginPath();
         ctx.roundRect(-blockLength * 0.5, -height * 0.5, blockLength, height, height * 0.38);
         ctx.fillStyle = milestone ? color.light : color.core;
-        ctx.shadowColor = color.glow;
-        ctx.shadowBlur = height * (milestone ? 1.5 : 0.7);
         ctx.fill();
-        ctx.shadowBlur = 0;
+        // 能量块不再逐个上阴影（几十上百次模糊会把帧率拉垮），
+        // 亮块补一圈描边，同样一眼能看出是「每 5 颗亮一颗」。
+        if (milestone) {
+          ctx.strokeStyle = color.light;
+          ctx.globalAlpha = 0.6;
+          ctx.lineWidth = Math.max(0.8, height * 0.1);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
         ctx.beginPath();
         ctx.ellipse(-blockLength * 0.08, -height * 0.2, blockLength * 0.24, height * 0.13, 0, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
@@ -326,7 +397,8 @@ export class Renderer {
 
     // 菌丝里存着多少能量：管身中部的数字（可关），和能量块数量一一对应。
     if (this.showEnergy && link.team === 'friendly' && link.state !== 'cutting' && link.state !== 'retracting' && link.length >= 3) {
-      const middle = tentaclePoint(from, to, link.from, link.to, progress * 0.46, time);
+      const middleX = xAt(progress * 0.46);
+      const middleY = yAt(progress * 0.46);
       const label = String(energyBlockCount(link.length));
       const fontSize = Math.max(10, this.scale * 0.0195);
       ctx.font = `700 ${fontSize}px Arial, "Microsoft YaHei", sans-serif`;
@@ -338,8 +410,8 @@ export class Renderer {
       const contentWidth = glyph + gap + textWidth;
       const pillWidth = contentWidth + padX * 2;
       const pillHeight = fontSize + padY * 2;
-      const pillX = middle.x * this.cssWidth;
-      const pillY = middle.y * this.cssHeight;
+      const pillX = middleX * this.cssWidth;
+      const pillY = middleY * this.cssHeight;
       ctx.beginPath();
       ctx.roundRect(pillX - pillWidth / 2, pillY - pillHeight / 2, pillWidth, pillHeight, pillHeight * 0.44);
       ctx.fillStyle = 'rgba(6, 20, 14, 0.82)';
@@ -364,9 +436,8 @@ export class Renderer {
     }
 
     const arrowT = 0.77 * progress;
-    const arrow = tentaclePoint(from, to, link.from, link.to, arrowT, time);
-    const px = arrow.x * this.cssWidth;
-    const py = arrow.y * this.cssHeight;
+    const px = xAt(arrowT) * this.cssWidth;
+    const py = yAt(arrowT) * this.cssHeight;
     const angle = Math.atan2(by - ay, bx - ax);
     if (link.state === 'connected') {
       ctx.translate(px, py);
@@ -381,12 +452,18 @@ export class Renderer {
       ctx.fill();
     }
     if (link.state === 'clashing') {
-      const clash = tentaclePoint(from, to, link.from, link.to, progress, time);
-      ctx.shadowColor = '#fff9bf';
-      ctx.shadowBlur = this.scale * 0.04;
+      // 对撞火花也用便宜的叠加光晕，避免每帧一次阴影模糊。
+      const clashX = xAt(progress) * this.cssWidth;
+      const clashY = yAt(progress) * this.cssHeight;
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = '#fff6b0';
+      ctx.beginPath();
+      ctx.arc(clashX, clashY, this.scale * 0.03, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.fillStyle = '#fff5ae';
       ctx.beginPath();
-      ctx.arc(clash.x * this.cssWidth, clash.y * this.cssHeight, this.scale * 0.012, 0, Math.PI * 2);
+      ctx.arc(clashX, clashY, this.scale * 0.012, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -470,16 +547,23 @@ export class Renderer {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-    ctx.shadowColor = color.glow;
-    ctx.shadowBlur = radius * 3.5;
-    const body = ctx.createRadialGradient(x - radius * 0.32, y - radius * 0.35, radius * 0.12, x, y, radius);
-    body.addColorStop(0, '#ffffff');
-    body.addColorStop(0.45, '#f0fff2');
-    body.addColorStop(1, color.light);
-    ctx.fillStyle = body;
+    // 用两层半透明圆代替逐颗阴影：阴影模糊+渐变每帧要建几十个，代价比这点观感高得多。
+    ctx.globalAlpha = 0.2;
+    ctx.fillStyle = color.light;
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#f7fff9';
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = color.light;
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 0.58, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.restore();
   }
 
@@ -512,8 +596,6 @@ export class Renderer {
       ctx.strokeStyle = color.dark;
       ctx.lineWidth = Math.max(1.2, radius * (tier >= 3 ? 0.09 : 0.07));
       ctx.lineCap = 'round';
-      ctx.shadowColor = color.glow;
-      ctx.shadowBlur = radius * 0.16;
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(baseX, baseY);
@@ -526,15 +608,17 @@ export class Renderer {
         ctx.beginPath();
         ctx.arc(tipX, tipY, bulb, 0, Math.PI * 2);
         ctx.fillStyle = i % 3 === 0 ? color.light : color.core;
-        ctx.shadowBlur = bulb * 3;
         ctx.fill();
       }
     }
     ctx.shadowColor = color.glow;
     ctx.shadowBlur = radius * (selected ? 1.2 : 0.7);
-    const halo = ctx.createRadialGradient(x, y, radius * 0.72, x, y, radius * 1.65);
-    halo.addColorStop(0, color.glow);
-    halo.addColorStop(1, '#00000000');
+    const halo = this.cachedGradient(`halo:${node.id}:${node.team}:${Math.round(radius)}`, () => {
+      const gradient = ctx.createRadialGradient(x, y, radius * 0.72, x, y, radius * 1.65);
+      gradient.addColorStop(0, color.glow);
+      gradient.addColorStop(1, '#00000000');
+      return gradient;
+    });
     ctx.fillStyle = halo;
     ctx.beginPath();
     ctx.arc(x, y, radius * 1.65, 0, Math.PI * 2);
@@ -551,11 +635,14 @@ export class Renderer {
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    const membrane = ctx.createRadialGradient(x - radius * 0.34, y - radius * 0.4, radius * 0.04, x, y, radius * 1.1);
-    membrane.addColorStop(0, color.light);
-    membrane.addColorStop(0.32, color.core);
-    membrane.addColorStop(0.82, color.dark);
-    membrane.addColorStop(1, '#100e19');
+    const membrane = this.cachedGradient(`membrane:${node.id}:${node.team}:${Math.round(radius)}`, () => {
+      const gradient = ctx.createRadialGradient(x - radius * 0.34, y - radius * 0.4, radius * 0.04, x, y, radius * 1.1);
+      gradient.addColorStop(0, color.light);
+      gradient.addColorStop(0.32, color.core);
+      gradient.addColorStop(0.82, color.dark);
+      gradient.addColorStop(1, '#100e19');
+      return gradient;
+    });
     ctx.fillStyle = membrane;
     ctx.fill();
     ctx.strokeStyle = color.light;
@@ -645,9 +732,12 @@ export class Renderer {
       ctx.restore();
     }
 
-    const inner = ctx.createRadialGradient(x - radius * 0.2, y - radius * 0.22, radius * 0.04, x, y, radius * 0.68);
-    inner.addColorStop(0, `${color.light}8a`);
-    inner.addColorStop(1, '#090d16aa');
+    const inner = this.cachedGradient(`inner:${node.id}:${node.team}:${Math.round(radius)}`, () => {
+      const gradient = ctx.createRadialGradient(x - radius * 0.2, y - radius * 0.22, radius * 0.04, x, y, radius * 0.68);
+      gradient.addColorStop(0, `${color.light}8a`);
+      gradient.addColorStop(1, '#090d16aa');
+      return gradient;
+    });
     ctx.fillStyle = inner;
     ctx.beginPath();
     ctx.ellipse(x, y, radius * 0.64, radius * 0.59, Math.sin(node.x * 4) * 0.2, 0, Math.PI * 2);

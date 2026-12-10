@@ -129,13 +129,13 @@ describe('敌方 AI 独立思维', () => {
     expect(enemyLinks.length).toBeGreaterThan(0);
   });
 
-  it('对撞明显劣势时 AI 主动切断撤退保存能量', () => {
+  it('攻击型对撞时顶着不撤，能量见底才松口', () => {
     const game = new Game({
       ...level,
       id: 'stage-02',
       nodes: [
         { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 160 },
-        { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 20 },
+        { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 20, personality: 'aggressive' },
       ],
     });
     game.connect('a', 'c');
@@ -150,10 +150,12 @@ describe('敌方 AI 独立思维', () => {
     const enemyLink = game.tentacles.find(link => link.id === 900)!;
     expect(enemyLink.state).toBe('clashing');
 
+    // 4 秒内友方能量远超敌方，敌方仍然顶住，不会一碰面就撤退。
     for (let step = 0; step < 240; step += 1) game.update(1 / 60);
-    // AI 撤退后：敌方的触手应当处于回缩/切割撤离状态，或已被清空。
-    const enemyActive = game.tentacles.filter(link => link.team === 'enemy'
-      && (link.state === 'clashing' || link.state === 'extending' || link.state === 'connected'));
-    expect(enemyActive).toHaveLength(0);
+    expect(enemyLink.state).toBe('clashing');
+
+    // 能量被耗到见底之后才放弃这一条。
+    for (let step = 0; step < 900; step += 1) game.update(1 / 60);
+    expect(enemyLink.state).not.toBe('clashing');
   });
 });

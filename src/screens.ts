@@ -82,12 +82,12 @@ export class Screens {
       ['触手上限', '菌球下面的小圆圈是它能同时伸出的菌丝数量：能量 10 以下 1 条，10-49 两条，50-99 三条，100 以上四条。'],
       ['切割', '从空白处按住并划过菌丝，松手后才切断。切口两侧的能量会按回缩进度逐步退回菌球。'],
       ['能量爆发', '双击自己的菌球：花 14 点能量，接下来 5 秒它出丝更快、输送更密。抢关键菌球时用，别在空地上浪费。'],
-      ['连击奖励', '8 秒内连续占领两个菌球算连击，连击越高，全体己方菌球分到的奖励能量越多。'],
+      ['连击奖励', '3 秒内连续占领两只不同的菌球算连击，连击越高，全体己方菌球分到的奖励能量越多。同一只菌球反复易手不算。'],
       ['能量数字', '菌丝管身上的数字就是它存着的能量，一颗能量块 = 1 点，数块也能读。底栏「数字开/关」可以隐藏数字。'],
-      ['对撞与撤退', '两条菌丝相向生长会撞在一起互相消耗。这时切断己方菌丝是全面撤退：所有己方菌丝一起回收。'],
+      ['对撞与撤退', '两条菌丝相向生长会撞在一起互相消耗，接触点会随双方能量推来推去。这时切断己方菌丝是全面撤退：所有己方菌丝一起回收。'],
       ['菌核', '深色菌核无法穿透，菌丝必须绕路。'],
       ['闭合领地', '三条己方菌丝首尾相接围成闭环后，圈内敌方菌球会被持续抽走能量，分给闭环上的菌球。'],
-      ['病毒性格', '右上角徽章：攻=猛冲，守=囤兵，机=捡漏，仇=记仇。针对性格安排先后顺序。'],
+      ['病毒性格', '右上角徽章：攻=猛冲、对撞死磕到底；守=囤兵、打不过就收线保菌核；机=捡漏、最会见风使舵；仇=记仇、碰上仇人死磕。针对性格安排先后顺序。'],
     ];
     const colors: Array<[string, string]> = [
       ['green', snow ? '绿色 = 免疫细胞（你）' : '绿色 = 你的菌群'],
@@ -135,12 +135,12 @@ export class Screens {
         <span class="count">DEVICE ${deviceTag()}</span>
       </header>
       <div class="progress-scroll">
-        <p class="progress-note">每台设备自动保存自己的进度。输入名字首字母（如 <strong>jxh</strong>）把当前进度存入进度数据库，
+        <p class="progress-note">每台设备自动保存自己的进度。输入名字首字母，把当前进度存入进度数据库，
           换设备后输入同一名字即可读取。名字先到先得：已被其他设备占用的名字会被拒绝写入，不会覆盖别人的进度；
           服务器不可用时，也可以用存档码迁移。</p>
         <form class="progress-form">
           <label for="progress-name">用户名（首字母）</label>
-          <input id="progress-name" maxlength="12" autocomplete="off" spellcheck="false" placeholder="例如 jxh" value="${name}" />
+          <input id="progress-name" maxlength="12" autocomplete="off" spellcheck="false" value="${name}" />
           <div class="progress-actions">
             <button type="submit" class="primary" data-action="save">保存进度</button>
             <button type="button" class="secondary" data-action="load">读取进度</button>
@@ -169,7 +169,7 @@ export class Screens {
     const submit = async (action: 'save' | 'load'): Promise<void> => {
       const normalized = normalizeUserName(input.value);
       if (!normalized) {
-        setStatus('用户名只能是 1-12 位字母或数字，例如名字首字母 jxh。', 'warn');
+        setStatus('用户名只能是 1-12 位字母或数字，例如名字首字母。', 'warn');
         input.focus();
         return;
       }

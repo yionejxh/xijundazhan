@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest';
+import { Game } from '../src/game';
+import type { LevelDefinition, Team } from '../src/types';
+
+function level(nodes: LevelDefinition['nodes']): LevelDefinition {
+  return {
+    id: 'clash-test', name: '对撞测试', chapter: '测试', chapterId: 't',
+    process: 1, mechanic: 'classic', description: '', nodes,
+  };
+}
+
+const launch = (game: Game, from: string, to: string): void => {
+  (game as unknown as { launchTentacle: (s: unknown, t: unknown) => boolean })
+    .launchTentacle(game.nodeById(from), game.nodeById(to));
+};
+
+const settle = (game: Game, seconds: number): void => {
+  for (let i = 0; i < Math.round(seconds * 60); i += 1) game.update(1 / 60);
+};
+
+const shown = (link: { state: string; displayFraction?: number; length: number; requiredLength: number }): number => {
+  if (link.state === 'connected') return 1;
+  if (link.state === 'clashing') return link.displayFraction ?? 0.5;
+  return link.length / link.requiredLength;
+};
+
+describe('对撞', () => {
+  it('敌方先连上友方后，友方反击时尖端不会一帧跳半条', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 100 },
+      { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 80 },
+    ]));
+    launch(game, 'c', 'a');
+    settle(game, 3);
+    const enemy = game.tentacles[0];
+    expect(enemy.state).toBe('connected');
+    game.connect('a', 'c');
+    const mine = game.tentacles[1];
+    // 看的是「尖端在屏幕上走到哪」：a→c 按自身进度，c→a 取 1 减进度。
+    const tip = (link: typeof mine, fromEnemy: boolean): number => {
+      const current = link.state === 'clashing' ? link.displayFraction ?? 0.5
+        : link.state === 'connected' ? 1 : link.length / link.requiredLength;
+      return fromEnemy ? 1 - current : current;
+    };
+    let previousContact = Math.max(tip(enemy, true), tip(mine, false));
+    let biggest = 0;
+    for (let i = 0; i < 180; i += 1) {
+      game.update(1 / 60);
+      // 两条菌丝重叠时看得见的接触点，就是更靠前的那个尖端。
+      const contact = Math.max(tip(enemy, true), tip(mine, false));
+      biggest = Math.max(biggest, Math.abs(contact - previousContact));
+      previousContact = contact;
+    }
+    // 单帧位移远小于「半条」，说明接触点是慢慢顶过去的。
+    expect(biggest).toBeLessThan(0.08);
+    expect(enemy.state).toBe('clashing');
+  });
+
+  it('攻击型对撞时顶着不撤，能量见底才松口', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 140 },
+      { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 42, personality: 'aggressive' },
+    ]));
+    const a = game.nodeById('a')!;
+    launch(game, 'c', 'a');
+    settle(game, 3);
+    game.connect('a', 'c');
+    const enemy = game.tentacles[0];
+    settle(game, 4);
+    // 友方能量远高于敌方，攻击型仍然顶住，没有被吓退。
+    expect(enemy.state).toBe('clashing');
+    expect(game.nodeById('c')!.strength).toBeGreaterThan(4);
+
+    // 能量耗到见底后才放弃这一条。
+    game.nodeById('c')!.strength = 3;
+    for (let i = 0; i < 120; i += 1) game.update(1 / 60);
+    expect(enemy.state).not.toBe('clashing');
+  });
+
+  it('投机型明显打不过就收手，把能量留给菌核', () => {
+    const game = new Game({
+      ...level([
+        { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 140 },
+        { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 30, personality: 'opportunist' },
+      ]),
+      id: 'stage-01',
+    });
+    launch(game, 'c', 'a');
+    settle(game, 3);
+    game.connect('a', 'c');
+    settle(game, 2);
+    const enemy = game.tentacles.find(link => link.from === 'c' && link.to === 'a')!;
+    expect(enemy.state).toBe('clashing');
+    (game as unknown as { thinkEnemy: (node: unknown) => void }).thinkEnemy(game.nodeById('c'));
+    // 对方能量是自己四倍多：投机型不再对耗，直接撤退保存能量。
+    expect(enemy.state).toBe('retracting');
+    expect(game.nodeById('c')!.strength).toBeGreaterThan(0);
+  });
+
+  it('同样处于劣势：记仇型敢顶，投机型先撤', () => {
+    const play = (personality: 'vengeful' | 'opportunist'): string | undefined => {
+      const game = new Game({
+        ...level([
+          { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 140 },
+          { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 45, personality },
+        ]),
+        id: 'stage-01',
+      });
+      launch(game, 'c', 'a');
+      settle(game, 2);
+      game.connect('a', 'c');
+      settle(game, 2);
+      (game as unknown as { thinkEnemy: (node: unknown) => void }).thinkEnemy(game.nodeById('c'));
+      return game.tentacles.find(link => link.from === 'c' && link.to === 'a')?.state;
+    };
+    // 记仇型把正在打自己的菌球记成仇人，所以对撞时更敢顶；投机型见风使舵。
+    expect(play('vengeful')).toBe('clashing');
+    expect(play('opportunist')).toBe('retracting');
+  });
+
+  it('敌方松口只丢对撞那一条，其余菌丝不动', () => {
+    const game = new Game({
+      ...level([
+        { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 60 },
+        { id: 'd', x: 0.7, y: 0.2, team: 'enemy', strength: 60 },
+        { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 120 },
+      ]),
+      // 教学关不跑自动 AI，这里手动调 thinkEnemy，结果可复现。
+      id: 'stage-01',
+    });
+    launch(game, 'c', 'a');
+    launch(game, 'c', 'd');
+    settle(game, 3);
+    const ally = game.tentacles.find(link => link.to === 'd')!;
+    expect(ally.state).toBe('connected');
+    game.connect('a', 'c');
+    settle(game, 2);
+    const enemy = game.tentacles.find(link => link.from === 'c' && link.to === 'a')!;
+    expect(enemy.state).toBe('clashing');
+
+    game.nodeById('c')!.strength = 2;
+    (game as unknown as { thinkEnemy: (node: unknown) => void }).thinkEnemy(game.nodeById('c'));
+    expect(enemy.state).toBe('retracting');
+    // 以前这里会触发全面撤退，连增援线一起收回去。
+    expect(ally.state).toBe('connected');
+  });
+
+  it('对撞结束时不会从半截弹回满格', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 90 },
+      { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 20 },
+    ]));
+    launch(game, 'c', 'a');
+    settle(game, 3);
+    game.connect('a', 'c');
+    const enemy = game.tentacles[0];
+    const mine = game.tentacles[1];
+    settle(game, 6);
+    // 敌方能量先耗尽 → 缩回；友方从露出的长度接着长，不会一帧变满。
+    const before = shown(mine);
+    game.update(1 / 60);
+    expect(Math.abs(shown(mine) - before)).toBeLessThan(0.2);
+  });
+});
+
+describe('改道', () => {
+  it('不在下一帧改指向，而是先回收再从菌球长出去', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.3, y: 0.5, team: 'enemy', strength: 80 },
+      { id: 'b', x: 0.55, y: 0.3, team: 'enemy', strength: 60 },
+      { id: 'x', x: 0.8, y: 0.7, team: 'friendly', strength: 40 },
+    ]));
+    launch(game, 'a', 'b');
+    settle(game, 3);
+    const link = game.tentacles[0];
+    expect(link.state).toBe('connected');
+    expect(game.redirectTentacle(link.id, 'x')).toBe(true);
+    // 旧线在回缩，指向没被瞬间改掉。
+    expect(link.to).toBe('b');
+    expect(link.state).toBe('retracting');
+    const fresh = game.tentacles.find(item => item !== link && item.from === 'a' && item.to === 'x');
+    expect(fresh?.state).toBe('extending');
+  });
+});
+
+describe('敌我规则一致', () => {
+  it('玩家在冲突中切己方菌丝仍然是全面撤退', () => {
+    const game = new Game({
+      ...level([
+        { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 120 },
+        { id: 'b', x: 0.2, y: 0.2, team: 'friendly', strength: 80 },
+        { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 120 },
+      ]),
+      id: 'stage-01',
+    });
+    const a = game.nodeById('a');
+    launch(game, 'a', 'b');
+    launch(game, 'c', 'a');
+    settle(game, 3);
+    game.connect('a', 'c');
+    settle(game, 2);
+    const clash = game.tentacles.find(link => link.from === 'a' && link.to === 'c')!;
+    const support = game.tentacles.find(link => link.from === 'a' && link.to === 'b')!;
+    expect(clash.state).toBe('clashing');
+    expect(support.state).toBe('connected');
+    game.cutTentacle(clash.id, 0.5, 'player');
+    // 全面撤退：对撞的那条整条回收，已连通的支援线按切口回收能量。
+    expect(clash.state).toBe('retracting');
+    expect(support.state).not.toBe('connected');
+    expect(a).toBeTruthy();
+  });
+});

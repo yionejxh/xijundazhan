@@ -99,18 +99,51 @@ export function paintBackground(
   height: number,
   scale: number,
   time: number,
+  pixelRatio = 1,
 ): void {
-  if (theme === 'snow') paintSnow(ctx, width, height, scale, time);
-  else paintMicro(ctx, width, height, scale, time);
+  // 渐变底、霜冻、光斑这些每帧都一样：一次性画进离屏画布，之后只做一次 drawImage。
+  // 以前每帧都要新建好几个全屏渐变并填充两次，是中低端设备卡顿的主因之一。
+  const layer = staticLayer(theme, width, height, scale, pixelRatio);
+  ctx.drawImage(layer, 0, 0, width, height);
+  if (theme === 'snow') paintSnowfall(ctx, width, height, scale, time);
+  else paintDrift(ctx, width, height, scale, time);
 }
 
-// 雪天：窗外雪面的冷光、冰晶划痕和落雪，亮背景更适合老人小孩长时间看。
-function paintSnow(
+interface BackgroundLayer {
+  key: string;
+  canvas: HTMLCanvasElement;
+}
+
+let backgroundLayer: BackgroundLayer | null = null;
+
+function staticLayer(
+  theme: ThemeId,
+  width: number,
+  height: number,
+  scale: number,
+  pixelRatio: number,
+): HTMLCanvasElement {
+  const key = `${theme}:${Math.round(width)}x${Math.round(height)}:${scale.toFixed(1)}:${pixelRatio}`;
+  if (backgroundLayer && backgroundLayer.key === key) return backgroundLayer.canvas;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * pixelRatio));
+  canvas.height = Math.max(1, Math.round(height * pixelRatio));
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.scale(pixelRatio, pixelRatio);
+    if (theme === 'snow') paintSnowStatic(ctx, width, height, scale);
+    else paintMicroStatic(ctx, width, height, scale);
+  }
+  backgroundLayer = { key, canvas };
+  return canvas;
+}
+
+// 雪天静态层：冷光底、柔光斑、玻璃上的冰晶划痕、边缘霜冻。
+function paintSnowStatic(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   scale: number,
-  time: number,
 ): void {
   const sky = ctx.createLinearGradient(0, 0, w * 0.16, h);
   sky.addColorStop(0, '#fbfdff');
@@ -120,17 +153,15 @@ function paintSnow(
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, h);
 
-  ctx.save();
   const glows = [
     { x: 0.18, y: 0.16, r: 0.36, color: 'rgba(255, 255, 255, 0.92)' },
     { x: 0.79, y: 0.28, r: 0.3, color: 'rgba(255, 255, 255, 0.72)' },
     { x: 0.6, y: 0.84, r: 0.42, color: 'rgba(228, 245, 255, 0.82)' },
     { x: 0.06, y: 0.74, r: 0.26, color: 'rgba(255, 255, 255, 0.6)' },
   ];
-  for (let i = 0; i < glows.length; i += 1) {
-    const glow = glows[i];
-    const x = (glow.x + Math.sin(time * 0.07 + i) * 0.012) * w;
-    const y = (glow.y + Math.cos(time * 0.06 + i) * 0.012) * h;
+  for (const glow of glows) {
+    const x = glow.x * w;
+    const y = glow.y * h;
     const radius = scale * glow.r;
     const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
     gradient.addColorStop(0, glow.color);
@@ -138,10 +169,8 @@ function paintSnow(
     ctx.fillStyle = gradient;
     ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
   }
-  ctx.restore();
 
   // 玻璃上细小的冰晶划痕，让背景不空。
-  ctx.save();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
   ctx.lineWidth = Math.max(1, scale * 0.0012);
   for (let i = 0; i < 9; i += 1) {
@@ -154,9 +183,26 @@ function paintSnow(
     ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
     ctx.stroke();
   }
-  ctx.restore();
 
-  // 落雪：位置由索引确定，只让时间推动下落与横向摆动，不会闪烁。
+  // 边缘霜冻：用冷蓝收边，替代暗色的 vignette。
+  const frost = ctx.createRadialGradient(w * 0.5, h * 0.48, scale * 0.34, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+  frost.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  frost.addColorStop(0.66, 'rgba(198, 227, 246, 0.16)');
+  frost.addColorStop(1, 'rgba(136, 183, 214, 0.52)');
+  ctx.fillStyle = frost;
+  ctx.fillRect(0, 0, w, h);
+}
+
+// 雪天的动态层：只有落雪。位置由索引确定，只让时间推动下落与摆动，不会闪烁。
+function paintSnowfall(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scale: number,
+  time: number,
+): void {
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
   for (let i = 0; i < 150; i += 1) {
     const seedX = ((i * 137 + 47) % 997) / 997;
     const seedY = ((i * 223 + 83) % 991) / 991;
@@ -165,7 +211,6 @@ function paintSnow(
     const x = seedX * w + Math.sin(time * (0.35 + (i % 5) * 0.06) + i) * scale * 0.014;
     const radius = scale * (0.0014 + (i % 5) * 0.0009);
     ctx.globalAlpha = 0.3 + (i % 6) * 0.09;
-    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
@@ -182,24 +227,15 @@ function paintSnow(
       }
     }
   }
-  ctx.globalAlpha = 1;
-
-  // 边缘霜冻：用冷蓝收边，替代暗色的 vignette。
-  const frost = ctx.createRadialGradient(w * 0.5, h * 0.48, scale * 0.34, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
-  frost.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  frost.addColorStop(0.66, 'rgba(198, 227, 246, 0.16)');
-  frost.addColorStop(1, 'rgba(136, 183, 214, 0.52)');
-  ctx.fillStyle = frost;
-  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
 }
 
-// 微观：培养液里的暗流与漂浮颗粒。
-function paintMicro(
+// 微观静态层：培养液暗流、丝状漂浮物、光晕与暗角。
+function paintMicroStatic(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   scale: number,
-  time: number,
 ): void {
   const wash = ctx.createRadialGradient(w * 0.48, h * 0.48, 0, w * 0.5, h * 0.5, Math.max(w, h) * 0.82);
   wash.addColorStop(0, '#29424a');
@@ -218,10 +254,9 @@ function paintMicro(
     { x: 0.28, y: 0.76, color: '#328db527', size: 0.25 },
     { x: 0.51, y: 0.49, color: '#54c18d1d', size: 0.34 },
   ];
-  for (let i = 0; i < currents.length; i += 1) {
-    const current = currents[i];
-    const x = (current.x + Math.sin(time * 0.12 + i * 2.1) * 0.025) * w;
-    const y = (current.y + Math.cos(time * 0.1 + i) * 0.025) * h;
+  for (const current of currents) {
+    const x = current.x * w;
+    const y = current.y * h;
     const radius = scale * current.size;
     const fluid = ctx.createRadialGradient(x, y, radius * 0.05, x, y, radius);
     fluid.addColorStop(0, current.color);
@@ -236,19 +271,8 @@ function paintMicro(
     const x = ((i * 173 + 61) % 997) / 997 * w;
     const y = ((i * 293 + 107) % 991) / 991 * h;
     ctx.beginPath();
-    ctx.ellipse(x, y, scale * (0.035 + (i % 3) * 0.012), scale * 0.018, time * 0.035 + i, 0, Math.PI * 2);
+    ctx.ellipse(x, y, scale * (0.035 + (i % 3) * 0.012), scale * 0.018, i * 0.6, 0, Math.PI * 2);
     ctx.stroke();
-  }
-  for (let i = 0; i < 90; i += 1) {
-    const x = ((i * 127 + 19) % 997) / 997 * w;
-    const baseY = ((i * 211 + 71) % 991) / 991 * h;
-    const drift = Math.sin(time * (0.22 + (i % 5) * 0.03) + i) * scale * 0.003;
-    const y = baseY + drift;
-    const r = scale * (0.001 + (i % 4) * 0.0008);
-    ctx.fillStyle = i % 8 === 0 ? '#b5e9ff4d' : '#81a6c32a';
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
   }
   for (let i = 0; i < 13; i += 1) {
     const x = ((i * 191 + 63) % 997) / 997 * w;
@@ -261,9 +285,45 @@ function paintMicro(
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
   ctx.restore();
+
   const vignette = ctx.createRadialGradient(w * 0.5, h * 0.46, scale * 0.22, w * 0.5, h * 0.5, Math.max(w, h) * 0.8);
   vignette.addColorStop(0, '#00000000');
   vignette.addColorStop(1, '#01030970');
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, w, h);
+}
+
+// 微观动态层：漂浮颗粒。全部画在一条 path 里，避免上百次 fill。
+function paintDrift(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scale: number,
+  time: number,
+): void {
+  ctx.save();
+  ctx.fillStyle = '#81a6c32a';
+  ctx.beginPath();
+  for (let i = 0; i < 90; i += 1) {
+    const x = ((i * 127 + 19) % 997) / 997 * w;
+    const baseY = ((i * 211 + 71) % 991) / 991 * h;
+    const drift = Math.sin(time * (0.22 + (i % 5) * 0.03) + i) * scale * 0.003;
+    const y = baseY + drift;
+    const r = scale * (0.001 + (i % 4) * 0.0008);
+    ctx.moveTo(x + r, y);
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.fillStyle = '#b5e9ff4d';
+  ctx.beginPath();
+  for (let i = 0; i < 90; i += 8) {
+    const x = ((i * 127 + 19) % 997) / 997 * w;
+    const baseY = ((i * 211 + 71) % 991) / 991 * h;
+    const drift = Math.sin(time * (0.22 + (i % 5) * 0.03) + i) * scale * 0.003;
+    const r = scale * (0.001 + (i % 4) * 0.0008) * 1.6;
+    ctx.moveTo(x + r, baseY + drift);
+    ctx.arc(x, baseY + drift, r, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.restore();
 }

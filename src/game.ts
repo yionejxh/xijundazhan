@@ -10,8 +10,8 @@ const CUT_REACH = 0.0135;
 /** 能量爆发：双击菌球先付这些能量，换一段出丝与输送的加速窗口。 */
 export const BURST_COST = 14;
 export const BURST_TIME = 5;
-/** 两次占领间隔在这个秒数内才算连击。 */
-export const COMBO_WINDOW = 8;
+/** 两次占领间隔在这个秒数内、且不是同一只菌球，才算一次连击。 */
+export const COMBO_WINDOW = 3;
 
 export interface Tentacle {
   id: number;
@@ -50,6 +50,20 @@ export interface Territory {
 
 const PERSONAS: Personality[] = ['aggressive', 'guardian', 'opportunist', 'vengeful'];
 
+/**
+ * 对撞时的性格取舍。
+ * hold：能量降到这个数就松口（越低越能死磕）。
+ * nerve：服软门槛——对方能量要比自己高出多少倍才算「明显劣势」，越低越敢顶。
+ * 记仇型会把正在打自己的菌球记成仇人，对上仇人时门槛再砍到 45%，所以最敢顶。
+ */
+const CLASH_STYLE: Record<Personality, { hold: number; nerve: number }> = {
+  // 攻击型 nerve 为 0：只看能量底线，不按强弱比服软。
+  aggressive: { hold: 3, nerve: 0 },
+  guardian: { hold: 12, nerve: 0.9 },
+  opportunist: { hold: 8, nerve: 1 },
+  vengeful: { hold: 5, nerve: 0.55 },
+};
+
 export class Game {
   level: LevelDefinition;
   nodes: GameNode[] = [];
@@ -77,6 +91,7 @@ export class Game {
   private territoryTimer = 0;
   private territoryDrain = 0;
   private lastCaptureAt = Number.NEGATIVE_INFINITY;
+  private lastCaptureId = '';
 
   constructor(level: LevelDefinition) {
     this.level = level;
@@ -113,6 +128,7 @@ export class Game {
     this.comboBanner = '';
     this.comboTimer = 0;
     this.lastCaptureAt = Number.NEGATIVE_INFINITY;
+    this.lastCaptureId = '';
     this.setStatus('running');
   }
 
@@ -312,6 +328,7 @@ export class Game {
     return true;
   }
 
+  /** 改道 = 先在原处回收，再从菌球朝新目标长出去；绝不瞬间改指向。 */
   redirectTentacle(id: number, toId: string): boolean {
     const tentacle = this.tentacles.find(item => item.id === id);
     if (!tentacle) return false;
@@ -319,13 +336,16 @@ export class Game {
     const source = this.nodeById(tentacle.from);
     if (!target || !source || target.id === source.id || source.team !== tentacle.team) return false;
     if (this.blocksLine(source, target)) return false;
+    if (this.usedTentacles(source.id) > this.maxTentacles(source)) return false;
     if (source.team === target.team) {
       const reverse = this.tentacles.filter(link => link !== tentacle && this.isActiveLink(link) && link.from === toId && link.to === tentacle.from);
       for (const link of reverse) this.retractTentacle(link);
     }
-    tentacle.to = toId;
-    tentacle.sendTimer = 0.5;
-    tentacle.pulse = 1;
+    // 旧路径先缩回去（能量按回缩进度退给菌球），新的再从菌球长出来。
+    // 以前这里直接改 tentacle.to，下一帧线头就跳到另一只菌球上了。
+    this.retractTentacle(tentacle);
+    const launched = this.launchTentacle(source, target);
+    if (!launched) return false;
     this.onSound?.('send');
     return true;
   }
@@ -334,8 +354,9 @@ export class Game {
     const tentacle = this.tentacles.find(item => item.id === id);
     if (!tentacle || !this.isActiveLink(tentacle) || actor === 'player' && tentacle.team !== 'friendly') return;
     if (actor === 'player') this.onSound?.('cut');
-    // 冲突中切断本阵营菌丝 = 全面撤退；连接态同样按切口把两侧能量分别送回两端。
-    if (this.tentacles.some(link => link.team === tentacle.team && link.state === 'clashing')) {
+    // 玩家在冲突中切己方菌丝 = 全面撤退（原版规则）。
+    // AI 只放弃被切的那一条：否则敌方一碰面就把整片菌丝收回去，看着像被吓退。
+    if (actor === 'player' && this.tentacles.some(link => link.team === tentacle.team && link.state === 'clashing')) {
       if (actor === 'player') this.onSound?.('retreat');
       for (const link of this.tentacles) {
         if (link.team !== tentacle.team || !this.isActiveLink(link)) continue;
@@ -493,16 +514,28 @@ export class Game {
         const opponent = this.tentacles.find(item => item.id === tentacle.clashWith);
         const otherSource = opponent && this.nodeById(opponent.from);
         if (!opponent || !otherSource || opponent.state !== 'clashing') {
+          // 对手已经不在对撞里了：自己从当前长度接着长，别弹回满格。
+          this.settleClash(tentacle);
           tentacle.state = 'extending';
-          tentacle.clashWith = undefined;
-          tentacle.displayFraction = undefined;
           continue;
         }
         tentacle.clashTimer += delta;
-        const anchor = tentacle.clashAnchor ?? tentacle.displayFraction ?? 0.5;
-        const swing = Math.sin(this.elapsed * 2.7 + tentacle.id * 0.7) * 0.022;
-        tentacle.displayFraction = Math.max(0.06, Math.min(0.94, anchor + swing));
-        opponent.displayFraction = 1 - (tentacle.displayFraction ?? anchor);
+        // 接触点按双方能量缓慢移动：谁能量多，谁的尖端就把对方顶回去。
+        // 每帧限速，所以看到的是「顶着走」，而不是一帧缩掉半截。
+        const power = source.strength + 1;
+        const rival = otherSource.strength + 1;
+        const frontierTarget = Math.max(0.12, Math.min(0.88, power / (power + rival)));
+        const frontierStep = 0.55 * delta;
+        let frontier = tentacle.clashAnchor ?? tentacle.displayFraction ?? 0.5;
+        frontier += Math.max(-frontierStep, Math.min(frontierStep, frontierTarget - frontier));
+        const swing = Math.sin(this.elapsed * 2.4 + tentacle.id * 0.7) * 0.006;
+        tentacle.clashAnchor = frontier;
+        tentacle.displayFraction = Math.max(0.04, Math.min(0.96, frontier + swing));
+        const rivalTarget = 1 - frontier;
+        const rivalNow = opponent.displayFraction ?? 0.5;
+        const rivalStep = 1.5 * delta;
+        opponent.displayFraction = Math.max(0.04, Math.min(0.96,
+          rivalNow + Math.max(-rivalStep, Math.min(rivalStep, rivalTarget - rivalNow))));
         while (tentacle.clashTimer >= 0.42) {
           tentacle.clashTimer -= 0.42;
           source.strength = Math.max(0, source.strength - 1);
@@ -520,16 +553,13 @@ export class Game {
             routeEnd: opponent.displayFraction ?? 0.5, visualOnly: true,
           });
           if (source.strength <= 0 || otherSource.strength <= 0) {
-            if (source.strength <= 0) tentacle.state = 'retracting';
+            // 败方缩回，胜方从露出的长度继续长：先落回真实长度，免得瞬间弹回满格。
+            this.settleClash(tentacle);
+            this.settleClash(opponent);
+            if (source.strength <= 0) this.retractTentacle(tentacle);
             else tentacle.state = 'extending';
-            if (otherSource.strength <= 0) opponent.state = 'retracting';
+            if (otherSource.strength <= 0) this.retractTentacle(opponent);
             else opponent.state = 'extending';
-            tentacle.clashWith = undefined;
-            opponent.clashWith = undefined;
-            tentacle.displayFraction = undefined;
-            opponent.displayFraction = undefined;
-            tentacle.clashAnchor = undefined;
-            opponent.clashAnchor = undefined;
             break;
           }
         }
@@ -711,15 +741,20 @@ export class Game {
       if (unit.from === target.id) unit.team = team;
     }
     this.onSound?.('capture');
-    if (team === 'friendly') this.registerCombo();
+    if (team === 'friendly') this.registerCombo(target.id);
     this.checkOutcome();
   }
 
-  /** 8 秒内连续占领算连击：连击越高，奖励给全体己方菌球的能量越多。 */
-  private registerCombo(): void {
+  /**
+   * 3 秒内连续占领「不同的」菌球才算连击：连击越高，奖励给全体己方菌球的能量越多。
+   * 同一只菌球反复易手不累计——那只是原地拉锯，不是连下两城。
+   */
+  private registerCombo(nodeId: string): void {
     const gap = this.elapsed - this.lastCaptureAt;
-    this.combo = gap <= COMBO_WINDOW ? this.combo + 1 : 1;
+    const chained = gap <= COMBO_WINDOW && nodeId !== this.lastCaptureId;
+    this.combo = chained ? this.combo + 1 : 1;
     this.lastCaptureAt = this.elapsed;
+    this.lastCaptureId = nodeId;
     if (this.combo < 2) {
       this.comboBanner = '占领';
       this.comboTimer = 1.2;
@@ -771,25 +806,23 @@ export class Game {
             : Math.min(first.requiredLength, second.requiredLength);
         if (first.length + second.length < threshold) continue;
 
-        let firstFraction: number;
-        let secondFraction: number;
-        if (oneConnected) {
-          firstFraction = 0.5;
-          secondFraction = 0.5;
-        } else {
-          firstFraction = first.length / Math.max(0.001, first.length + second.length);
-          secondFraction = 1 - firstFraction;
-        }
+        const shownFirst = first.state === 'connected' ? 1
+          : Math.min(1, first.length / Math.max(0.001, first.requiredLength));
+        const shownSecond = second.state === 'connected' ? 1
+          : Math.min(1, second.length / Math.max(0.001, second.requiredLength));
         first.state = 'clashing';
         second.state = 'clashing';
         first.clashWith = second.id;
         second.clashWith = first.id;
         first.clashTimer = 0;
         second.clashTimer = 0;
-        first.displayFraction = firstFraction;
-        second.displayFraction = secondFraction;
-        first.clashAnchor = firstFraction;
-        second.clashAnchor = secondFraction;
+        // 接触点取「两条菌丝都已经覆盖到」的位置：谁都不会一帧缩掉半截，
+        // 之后由能量强弱把这个点慢慢顶过去。
+        const meeting = Math.max(0.04, Math.min(0.96, Math.min(shownFirst, 1 - shownSecond)));
+        first.displayFraction = meeting;
+        second.displayFraction = 1 - meeting;
+        first.clashAnchor = meeting;
+        second.clashAnchor = 1 - meeting;
         first.pulse = 1;
         second.pulse = 1;
         this.onSound?.('clash');
@@ -798,18 +831,33 @@ export class Game {
     }
   }
 
+  /**
+   * 对撞收场：把「露出的长度」落回真实长度（多出来的能量退给菌球），
+   * 这样胜方从半截继续长、败方从半截继续缩，不会一帧弹回满格。
+   */
+  private settleClash(link: Tentacle): void {
+    const shown = link.displayFraction ?? Math.min(1, link.length / Math.max(0.001, link.requiredLength));
+    const kept = Math.max(0, Math.min(link.length, shown * link.requiredLength));
+    const excess = link.length - kept;
+    if (excess > 0.001) {
+      const host = this.nodeById(link.from);
+      if (host) this.receiveEnergy(host, excess);
+    }
+    link.length = kept;
+    link.displayFraction = undefined;
+    link.clashAnchor = undefined;
+    link.clashWith = undefined;
+  }
+
   private releaseClashPartner(tentacle: Tentacle): void {
     if (tentacle.state !== 'clashing' || tentacle.clashWith === undefined) return;
     const partner = this.tentacles.find(item => item.id === tentacle.clashWith);
     if (partner?.state === 'clashing') {
+      // 伙伴从对撞时露出的长度继续长，同样不跳变。
+      this.settleClash(partner);
       partner.state = 'extending';
-      partner.clashWith = undefined;
-      partner.displayFraction = undefined;
-      partner.clashAnchor = undefined;
     }
-    tentacle.clashWith = undefined;
-    tentacle.displayFraction = undefined;
-    tentacle.clashAnchor = undefined;
+    this.settleClash(tentacle);
   }
 
   private updateEnemyMinds(delta: number): void {
@@ -857,21 +905,32 @@ export class Game {
       if (attacker) source.grudge = attacker.id;
     }
 
-    // 对撞明显处于劣势时主动切断撤退，保存菌核而不是站桩送光能量。
+    // 对撞时的取舍按性格分开：
+    // 攻击型死磕到底；保守型见势不妙就回收能量保菌核；投机型最会见风使舵；
+    // 记仇型只跟记恨的那个死磕，换别人也会撤。这样同一关里敌人的打法不会千篇一律。
+    const style = CLASH_STYLE[persona];
     const clash = outgoing.find(link => link.state === 'clashing');
     if (clash) {
-      const opponent = this.tentacles.find(link => link.id === clash.clashWith);
-      const opponentSource = opponent && this.nodeById(opponent.from);
-      const nerve = persona === 'aggressive' ? 0.42 : persona === 'guardian' ? 0.78 : 0.55;
-      if (opponentSource && source.strength < 45 && source.strength + 8 < opponentSource.strength * nerve) {
-        this.cutTentacle(clash.id, 0.65, 'ai');
+      const rival = this.tentacles.find(link => link.id === clash.clashWith);
+      const rivalSource = rival && this.nodeById(rival.from);
+      const rivalStrength = rivalSource?.strength ?? 0;
+      // 记仇型对上仇人时门槛更低，也就是更愿意死磕。
+      const hated = Boolean(rivalSource && source.grudge === rivalSource.id);
+      const nerve = hated ? style.nerve * 0.45 : style.nerve;
+      const hopeless = rivalStrength > 0 && source.strength + 8 < rivalStrength * nerve;
+      // 能量见底，或明显打不过：只丢这一条，能量收回去守家。
+      if (source.strength <= style.hold
+        || (style.nerve > 0 && hopeless && source.strength < 55)) {
+        this.cutTentacle(clash.id, 0.6, 'ai');
         return;
       }
     }
 
     // 菌核危险时回收一条触手，利用逐步返还的能量争取防守时间。
-    if (source.strength < reserve * 0.55 && outgoing.length > 0) {
-      const reclaim = outgoing.find(link => this.nodeById(link.to)?.team === team) ?? outgoing[0];
+    // 对撞中的那条不动：那是战线，撤了就等于让出菌球。
+    const spare = outgoing.filter(link => link.state !== 'clashing');
+    if (source.strength < reserve * 0.55 && spare.length > 0) {
+      const reclaim = spare.find(link => this.nodeById(link.to)?.team === team) ?? spare[0];
       this.cutTentacle(reclaim.id, 0.8, 'ai');
       return;
     }
