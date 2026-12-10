@@ -137,7 +137,8 @@ const ui = {
 };
 
 function orientationButtonLabel(): string {
-  return '横竖屏切换';
+  // 底栏还要挤下倍速，按钮文字用短的；完整说明放在 title 里。
+  return window.innerWidth < 760 ? '横竖屏' : '横竖屏切换';
 }
 
 function updateOrientationButton(): void {

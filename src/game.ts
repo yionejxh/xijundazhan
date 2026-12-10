@@ -102,6 +102,8 @@ export class Game {
   selected: string | null = null;
   /** 手指比鼠标粗，触屏操作时由输入层放宽切割判定，预览用的是同一个值。 */
   cutSlack = 1;
+  /** 关掉后敌方不再主动思考，只有机制测试会用。 */
+  private aiEnabled = true;
   /** 连续占领计数，以及短暂显示的横幅文案。 */
   combo = 0;
   comboBanner = '';
@@ -124,8 +126,10 @@ export class Game {
   /** 敌方各阵营各自的连击进度（同一阵营内才连得上）。 */
   private readonly enemyComboState = new Map<Team, { count: number; at: number; lastId: string }>();
 
-  constructor(level: LevelDefinition) {
+  constructor(level: LevelDefinition, options: { ai?: boolean } = {}) {
     this.level = level;
+    // 机制测试需要确定性的场面：关掉 AI，免得它中途插一条触手进来。
+    this.aiEnabled = options.ai !== false;
     this.reset();
   }
 
@@ -135,15 +139,21 @@ export class Game {
   }
 
   reset(): void {
-    this.nodes = this.level.nodes.map(seed => ({
-      ...seed,
-      capacity: seed.team === 'neutral' ? 80 : 200,
-      productionInterval: this.productionInterval(seed.team),
-      productionTimer: 0,
-      pulse: 0,
-      shield: seed.shield ?? 0,
-      tier: this.tierForStrength(seed.strength),
-    }));
+    this.nodes = this.level.nodes.map(seed => {
+      // 关卡越往后，敌方开局越厚实：只加敌对阵营，不动玩家与中立。
+      const bonus = seed.team === 'friendly' || seed.team === 'neutral'
+        ? 0 : Math.round(this.pressureScale * 16);
+      return {
+        ...seed,
+        strength: seed.strength + bonus,
+        capacity: seed.team === 'neutral' ? 80 : 200,
+        productionInterval: this.productionInterval(seed.team),
+        productionTimer: 0,
+        pulse: 0,
+        shield: seed.shield ?? 0,
+        tier: this.tierForStrength(seed.strength + bonus),
+      };
+    });
     this.assignPersonalities();
     this.cores = (this.level.cores ?? []).map(core => ({ ...core }));
     this.units = [];
@@ -181,11 +191,30 @@ export class Game {
     this.setStatus('menu');
   }
 
+  /** 关卡序号映射到 0~1：前两关是教学不加压，越往后敌方产能与开局能量越强。 */
+  private get pressureScale(): number {
+    const match = /^stage-(\d+)$/.exec(this.level.id);
+    if (!match) return 0;
+    const index = Number(match[1]);
+    return index <= 2 ? 0 : Math.min(1, (index - 2) / 160);
+  }
+
   private productionInterval(team: Team): number {
     const base = team === 'neutral'
       ? this.level.mechanic === 'singularity' ? 1.4 : this.level.mechanic === 'spores' ? 3 : 2.4
-      : team === 'friendly' ? 1.15 : 1.65;
+      : team === 'friendly' ? 1.15 : 1.25 * (1 - this.pressureScale * 0.2);
     return this.level.mechanic === 'surge' ? base * 0.68 : base;
+  }
+
+  /** 被敌对菌丝直接连着、又没有任何同阵营增援：这只菌球正在挨打，产能要被压制。 */
+  private isSuppressed(node: GameNode): boolean {
+    let hostile = false;
+    for (const link of this.tentacles) {
+      if (link.to !== node.id || link.state !== 'connected') continue;
+      if (link.team === node.team) return false;
+      hostile = true;
+    }
+    return hostile;
   }
 
   // 原版等级阈值：升级 15/40/80/120/160，降级 5/30/60/100/140，避免边界反复跳级。
@@ -406,8 +435,24 @@ export class Game {
     if (!tentacle || !this.isActiveLink(tentacle) || actor === 'player' && tentacle.team !== 'friendly') return;
     if (actor === 'player') this.onSound?.('cut');
     // 切哪条就只收哪条：哪怕正在对撞，其他菌丝也照常输送/对峙，不做全队回缩。
-    if (tentacle.state === 'connected') this.startConnectedCut(tentacle, fraction);
-    else this.retractTentacle(tentacle);
+    if (tentacle.state === 'connected') {
+      const cutAt = actor === 'ai' ? this.aiCutFraction(tentacle, fraction) : fraction;
+      this.startConnectedCut(tentacle, cutAt);
+    } else this.retractTentacle(tentacle);
+  }
+
+  /**
+   * AI 的切点：菌丝长度就是能量，前端够长就该把目标直接吃下来，
+   * 而不是固定切在 60% 处、只削掉一层血又把大半能量收回自家菌球。
+   * 只有当整条触手都不够压穿目标时才按原比例撤退（这时候是保能量，不是进攻）。
+   */
+  private aiCutFraction(tentacle: Tentacle, fallback: number): number {
+    const target = this.nodeById(tentacle.to);
+    if (!target || target.team === tentacle.team) return fallback;
+    const need = Math.max(0, target.strength + target.shield) + 1;
+    if (need > tentacle.length) return fallback;
+    const front = Math.max(tentacle.length * (1 - fallback), need);
+    return Math.max(0, Math.min(1, 1 - front / Math.max(0.001, tentacle.length)));
   }
 
   private startConnectedCut(tentacle: Tentacle, fraction: number): void {
@@ -511,9 +556,12 @@ export class Game {
       const neutralCanGrow = node.team === 'neutral'
         && (this.level.mechanic === 'spores' || this.level.mechanic === 'singularity' && node.core);
       if (node.team === 'neutral' && !neutralCanGrow) continue;
-      node.productionTimer += delta;
-      while (node.productionTimer >= node.productionInterval) {
-        node.productionTimer -= node.productionInterval;
+      // 被敌方菌丝直接压着、又没有同阵营增援时，自身产能几乎停摆：
+      // 否则一边挨输送一边自己回血，双方永远在原地拉锯，谁也打不下来。
+      const interval = this.isSuppressed(node) ? node.productionInterval * 3.4 : node.productionInterval;
+      node.productionTimer = Math.min(node.productionTimer + delta, interval);
+      while (node.productionTimer >= interval) {
+        node.productionTimer -= interval;
         if (node.strength < node.capacity) this.receiveEnergy(node, 1);
         else if (node.team !== 'neutral') this.dispatchEnergy(node, 1);
       }
@@ -613,7 +661,7 @@ export class Game {
       }
       if (tentacle.state !== 'connected') continue;
       tentacle.sendTimer += delta;
-      const rate = Math.min(10, 0.8 + source.strength / 24) * ((source.burst ?? 0) > 0 ? 1.8 : 1);
+      const rate = Math.min(10, 1.25 + source.strength / 22) * ((source.burst ?? 0) > 0 ? 1.8 : 1);
       while (tentacle.sendTimer >= 1 / rate && source.strength >= 1) {
         tentacle.sendTimer -= 1 / rate;
         source.strength -= 1;
@@ -938,7 +986,7 @@ export class Game {
 
   private updateEnemyMinds(delta: number): void {
     // 教学关仍保持安静；此后每个敌对阵营菌球都按自己的节奏独立判断。
-    if (this.level.id === 'stage-01') return;
+    if (!this.aiEnabled || this.level.id === 'stage-01') return;
     for (const source of this.nodes) {
       if (source.team === 'friendly' || source.team === 'neutral') continue;
       const seed = this.enemyHash(source.id);
@@ -947,12 +995,12 @@ export class Game {
         this.aiTimers.set(source.id, timer);
         continue;
       }
-      const cadenceBase = this.level.mechanic === 'aggressive' ? 0.72 : 1.08;
+      const cadenceBase = this.level.mechanic === 'aggressive' ? 0.6 : 0.9;
       // 性格决定出手频率：激进更急，保守更慢，投机与记仇居中。
-      const pace = source.personality === 'aggressive' ? 0.82
-        : source.personality === 'guardian' ? 1.28
-          : source.personality === 'vengeful' ? 0.94 : 1;
-      const cadence = cadenceBase * pace;
+      const pace = source.personality === 'aggressive' ? 0.72
+        : source.personality === 'guardian' ? 1.12
+          : source.personality === 'vengeful' ? 0.86 : 0.92;
+      const cadence = cadenceBase * pace * (1 - this.pressureScale * 0.15);
       this.aiTimers.set(source.id, cadence + (seed % 5) * 0.11);
       this.thinkEnemy(source);
     }
@@ -969,7 +1017,7 @@ export class Game {
     const incoming = this.tentacles.filter(link => link.to === source.id && link.team !== team && this.isActiveLink(link));
     const threat = incoming.reduce((sum, link) => sum + 1 + (this.nodeById(link.from)?.strength ?? 0) * 0.04, 0);
     // 保守型留更多底牌，激进型几乎不留。
-    const reserveScale = persona === 'aggressive' ? 0.62 : persona === 'guardian' ? 1.45 : 1;
+    const reserveScale = persona === 'aggressive' ? 0.5 : persona === 'guardian' ? 1.3 : 0.88;
     const reserve = (5 + Math.min(18, threat * 2.2)) * reserveScale;
 
     // 正在打自己的最强那只菌球：记仇型会记成仇人，其他性格只在挨打时临时应对。
@@ -1015,11 +1063,12 @@ export class Game {
     }
 
     // 菌核危险时回收一条触手，利用逐步返还的能量争取防守时间。
-    // 对撞中的那条不动：那是战线，撤了就等于让出菌球。
-    const spare = outgoing.filter(link => link.state !== 'clashing');
+    // 只回收「给自家菌球送增援」的线：正在打敌人的那条是战线，切断等于前功尽弃，
+    // 之前正因为把进攻线也当回收对象，AI 每次快打穿就自己撤线，永远啃不动。
+    const spare = outgoing.filter(link => link.state !== 'clashing'
+      && this.nodeById(link.to)?.team === team);
     if (source.strength < reserve * 0.55 && spare.length > 0) {
-      const reclaim = spare.find(link => this.nodeById(link.to)?.team === team) ?? spare[0];
-      this.cutTentacle(reclaim.id, 0.8, 'ai');
+      this.cutTentacle(spare[0].id, 0.8, 'ai');
       return;
     }
 
@@ -1029,17 +1078,29 @@ export class Game {
         const distance = Math.hypot(target.x - source.x, target.y - source.y);
         const cost = Math.max(2, Math.ceil(Math.hypot((target.x - source.x) * 0.75, target.y - source.y) * 24));
         const support = this.tentacles.filter(link => link.to === target.id && link.team === team && this.isActiveLink(link)).length;
-        let score = (target.team === 'neutral' ? 26 : target.team === 'friendly' ? 22 : 16)
-          - target.strength * 0.32 - target.shield * 0.45 - distance * 24 - cost * 0.25
-          + support * 7 + (target.core ? 6 : 0);
+        // 目标自己牵出去多少条菌丝：打下来等于掐断一片前线的补给，价值更高。
+        const hub = this.tentacles.filter(link => link.from === target.id && link.team === target.team && this.isActiveLink(link)).length;
+        // 只按「相对劣势」扣分并封顶：双方挂机都会涨到 200，按绝对能量线性扣会让 AI 判定永远不值得打。
+        const deficit = Math.max(0, target.strength - source.strength);
+        // 僵持越久越要主动打破，手里囤够能量也该找事做——高手不会把菌球养到上限再等。
+        const pressure = Math.min(14, Math.max(0, this.elapsed - 18) * 0.1);
+        const warChest = Math.min(10, Math.max(0, source.strength - 40) * 0.08);
+        let score = (target.team === 'neutral' ? 26 : target.team === 'friendly' ? 30 : 16)
+          - Math.min(20, deficit * 0.13) - target.shield * 0.45 - distance * 20 - cost * 0.22
+          + support * 14 + (target.core ? 6 : 0) + hub * 4
+          + pressure + warChest;
         if (incoming.some(link => link.from === target.id)) score += 16;
-        if (outgoing.some(link => link.to === target.id)) score -= 30;
+        if (outgoing.some(link => link.to === target.id)) score -= 34;
+        // 残血又已经有人压上去：这是收网窗口，别让它喘回来。
+        if (target.strength < source.strength * 0.5 && support > 0) score += 12;
+        // 玩家刚打下来、能量还很低：防线没站稳，正是反打的时候。
+        if (target.team === 'friendly' && target.strength < 18) score += 10;
         if (persona === 'aggressive') {
           score += target.team === 'friendly' ? 15 : 0;
           if (target.strength < source.strength * 0.75) score += 9;
         } else if (persona === 'guardian') {
           score -= target.team === 'friendly' ? 7 : 0;
-          score += support * 4;
+          score += support * 5;
         } else if (persona === 'opportunist') {
           if (target.strength < 20) score += 13;
           if (target.shield > 0) score -= 9;
@@ -1052,18 +1113,22 @@ export class Game {
       .sort((a, b) => b.score - a.score);
     const best = scoredTargets[0];
 
-    // 不再让触手困在已安全的友军身上：会把冗余增援改道到更有价值的目标。
+    // 不再让触手困在已安全的友军身上：没挨打、又已经有人喂的线就是纯浪费，改去打敌人。
+    // 只按能量比判断会漏掉「大家能量一样、全员互送」的僵局（中后期关卡曾整局不出兵）。
     const redundantSupport = outgoing.find(link => {
       const target = this.nodeById(link.to);
-      return link.state === 'connected' && target?.team === team
-        && target.strength > source.strength * 1.15
-        && !this.tentacles.some(other => other.to === target.id && other.team !== team && this.isActiveLink(other));
+      if (link.state !== 'connected' || target?.team !== team) return false;
+      const underFire = this.tentacles.some(other => other.to === target.id
+        && other.team !== team && this.isActiveLink(other));
+      const feeders = this.tentacles.filter(other => other.to === target.id
+        && other.team === team && this.isActiveLink(other)).length;
+      return !underFire && (feeders > 1 || target.strength > source.strength * 0.95);
     });
-    if (redundantSupport && best && best.score > 8) {
+    if (redundantSupport && best) {
       this.redirectTentacle(redundantSupport.id, best.target.id);
       return;
     }
-    if (this.usedTentacles(source.id) >= this.maxTentacles(source) || source.strength < reserve + 6) return;
+    if (this.usedTentacles(source.id) >= this.maxTentacles(source) || source.strength < reserve + 2) return;
 
     // 前线告急时优先增援同阵营弱菌球，而不是一味向外扩张。
     const allyNeed = this.nodes
@@ -1072,7 +1137,7 @@ export class Game {
         ally,
         danger: this.tentacles.filter(link => link.to === ally.id && link.team !== team && this.isActiveLink(link)).length,
       }))
-      .filter(item => (item.danger > 0 || item.ally.strength < 12) && source.strength > item.ally.strength + 12)
+      .filter(item => (item.danger > 0 || item.ally.strength < 12) && source.strength > item.ally.strength + 8)
       .sort((a, b) => b.danger - a.danger || a.ally.strength - b.ally.strength)[0];
     if (allyNeed) {
       // 保守型要抢在自家菌球被打穿前把增援送到，这时候也肯点爆发。
@@ -1081,9 +1146,10 @@ export class Game {
       return;
     }
 
-    if (!best || best.score < -2 || source.strength < reserve + best.cost * 0.45) return;
+    if (!best || best.score < -4 || source.strength < reserve + best.cost * 0.45) return;
     const advantage = source.strength + best.support * 8 - best.target.strength;
-    if (best.target.team !== 'neutral' && advantage < -8 && best.score < 18) return;
+    // 手里没粮又明显打不过才放弃；能量攒起来就敢打消耗战——被压制且无援的菌球产能停摆，压着就能磨穿。
+    if (best.target.team !== 'neutral' && advantage < -12 && source.strength < 55) return;
     // 出手前一瞬间的爆发判断由性格决定：冲阵型撞硬目标、捡漏型收尾、记仇型找仇人。
     this.maybeAiBurst(source, persona, best.target, false);
     this.launchTentacle(source, best.target);

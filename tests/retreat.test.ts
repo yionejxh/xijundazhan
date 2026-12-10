@@ -32,7 +32,7 @@ function makeLinks(game: Game): [typeof game.tentacles[number], typeof game.tent
 
 describe('切割己方触手', () => {
   it('切哪条只收哪条：对撞中的其他触手不受牵连', () => {
-    const game = new Game(level);
+    const game = new Game(level, { ai: false });
     const [clashing, other] = makeLinks(game);
     clashing.state = 'clashing';
     clashing.displayFraction = 0.5;
@@ -51,7 +51,7 @@ describe('切割己方触手', () => {
   });
 
   it('回缩后把这条触手的能量返还起点菌球，其余触手保留', () => {
-    const game = new Game(level);
+    const game = new Game(level, { ai: false });
     const [clashing, other] = makeLinks(game);
     const before = game.nodeById('a')!.strength;
 
@@ -64,7 +64,7 @@ describe('切割己方触手', () => {
   });
 
   it('敌方触手不受己方操作影响', () => {
-    const game = new Game(level);
+    const game = new Game(level, { ai: false });
     const [clashing] = makeLinks(game);
     clashing.state = 'clashing';
     clashing.displayFraction = 0.5;
@@ -82,7 +82,7 @@ describe('切割己方触手', () => {
 
 describe('无冲突时保持原有局部切割', () => {
   it('按切口比例进入 cutting，其余己方菌丝继续输送', () => {
-    const game = new Game(level);
+    const game = new Game(level, { ai: false });
     const [first, second] = makeLinks(game);
     const sounds: string[] = [];
     game.onSound = name => sounds.push(name);

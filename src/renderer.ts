@@ -833,7 +833,7 @@ export class Renderer {
       ctx.restore();
     }
 
-    const inner = this.cachedGradient(`inner:${node.id}:${node.team}:${Math.round(radius)}`, () => {
+    const inner = this.cachedGradient(`inner:${node.id}:${node.team}:${Math.round(radius)}:${burstReady ? 'burst-ready' : 'normal'}`, () => {
       const gradient = ctx.createRadialGradient(x - radius * 0.2, y - radius * 0.22, radius * 0.04, x, y, radius * 0.68);
       gradient.addColorStop(0, `${burstReady ? color.dark : color.light}8a`);
       gradient.addColorStop(1, '#090d16aa');

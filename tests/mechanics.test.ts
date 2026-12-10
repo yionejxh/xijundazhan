@@ -39,7 +39,7 @@ describe('触手上限跟随能量阈值', () => {
   });
 
   it('50 与 100 分别放开到 3 条和 4 条', () => {
-    const game = new Game(level);
+    const game = new Game(level, { ai: false });
     const source = game.nodeById('a')!;
     source.strength = 9;
     expect(game.maxTentacles(source)).toBe(1);
@@ -58,7 +58,7 @@ describe('触手上限跟随能量阈值', () => {
 
 describe('回缩能量按进度逐步返还', () => {
   it('能量不是瞬间全回，而是随回缩帧数逐渐增加', () => {
-    const game = new Game(level);
+    const game = new Game(level, { ai: false });
     game.connect('a', 'c');
     const link = game.tentacles[0];
     link.length = link.requiredLength;
@@ -77,7 +77,7 @@ describe('回缩能量按进度逐步返还', () => {
   });
 
   it('回缩中的触手只返还已缩回体内的长度，留有时间差', () => {
-    const game = new Game(level);
+    const game = new Game(level, { ai: false });
     game.connect('a', 'c');
     const link = game.tentacles[0];
     link.length = link.requiredLength * 0.6;
@@ -96,7 +96,7 @@ describe('回缩能量按进度逐步返还', () => {
 
 describe('友方互连切割', () => {
   it('切口两侧能量分别逐步送回两端菌球', () => {
-    const game = new Game(level);
+    const game = new Game(level, { ai: false });
     game.connect('a', 'b');
     const link = game.tentacles[0];
     link.length = link.requiredLength;

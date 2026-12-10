@@ -169,7 +169,7 @@ describe('改道', () => {
       { id: 'a', x: 0.3, y: 0.5, team: 'enemy', strength: 80 },
       { id: 'b', x: 0.55, y: 0.3, team: 'enemy', strength: 60 },
       { id: 'x', x: 0.8, y: 0.7, team: 'friendly', strength: 40 },
-    ]));
+    ]), { ai: false });
     launch(game, 'a', 'b');
     settle(game, 3);
     const link = game.tentacles[0];

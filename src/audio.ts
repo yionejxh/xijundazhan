@@ -235,7 +235,9 @@ export class AudioManager {
 
     const bus = context.createGain();
     bus.gain.setValueAtTime(0.0001, now);
-    bus.gain.exponentialRampToValueAtTime(0.15, now + 1.6);
+    // 手机外放普遍偏小：音乐总线抬到 0.26（原来 0.15），音效走另一条链路、音量不变，
+    // 所以抬音量不会把点击音一起放大，音乐也不会盖住操作反馈。
+    bus.gain.exponentialRampToValueAtTime(0.26, now + 1.6);
     bus.connect(context.destination);
     this.musicBus = bus;
 
