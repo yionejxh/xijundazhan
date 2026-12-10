@@ -89,6 +89,10 @@ async function request(path: string, init?: RequestInit): Promise<ApiResponse | 
   const timer = window.setTimeout(() => controller.abort(), 4000);
   try {
     const response = await fetch(path, { ...init, signal: controller.signal });
+    // 静态托管下 /api/progress 会被回退成 index.html（200 + HTML），
+    // 不当成有效响应，否则会把 HTML 当存档覆盖掉本机进度。
+    const type = response.headers.get('Content-Type') ?? '';
+    if (!type.includes('application/json')) return null;
     let payload: Record<string, unknown> = {};
     try {
       payload = await response.json() as Record<string, unknown>;
