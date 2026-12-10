@@ -26,32 +26,30 @@ data.completed = data.completed.filter(index => index < levels.length);
 data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
 // 每次打开都以雪天风格进入（预防感冒主题），切换风格只影响本次游玩。
 data.theme = 'snow';
-const touchDevice = navigator.maxTouchPoints > 0;
+const touchDevice = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
+let displayMode: 'landscape' | 'portrait' = 'landscape';
 const canvasWrap = document.querySelector('.canvas-wrap');
 if (!(canvasWrap instanceof HTMLElement)) throw new Error('缺少画布容器');
-/**
- * 竖屏时把界面整体转 90° 伪装成横屏。
- * 容器尺寸直接用 JS 量出来写进 CSS 变量，不用 100dvh：微信 X5、旧版 iOS 这些内核
- * 不认 dvh 单位，容器会退化成半屏，画面就只剩上半截。innerWidth/innerHeight 到处都认。
- */
+/* Use the native landscape lock when available and a correctly sized horizontal fallback otherwise. */
 function syncOrientationFallback(): void {
-  const rotate = touchDevice && matchMedia('(orientation: portrait)').matches;
-  document.body.classList.toggle('mobile-portrait', rotate);
-  if (!rotate) return;
-  const view = window.visualViewport;
-  const width = Math.round(view?.width ?? window.innerWidth);
-  const height = Math.round(view?.height ?? window.innerHeight);
+  const width = Math.round(window.innerWidth || document.documentElement.clientWidth);
+  const height = Math.round(window.innerHeight || document.documentElement.clientHeight);
   if (width <= 0 || height <= 0) return;
+  const physicalLandscape = width >= height;
+  const landscapeFallback = touchDevice && displayMode === 'landscape' && !physicalLandscape;
+  const portraitFallback = touchDevice && displayMode === 'portrait' && physicalLandscape;
+  document.body.classList.toggle('virtual-landscape', landscapeFallback);
+  document.body.classList.toggle('virtual-portrait', portraitFallback);
   const root = document.documentElement.style;
-  // 元素转 90° 前的宽要等于屏幕的高，转完才能正好铺满。
-  root.setProperty('--rot-w', `${height}px`);
-  root.setProperty('--rot-h', `${width}px`);
+  root.setProperty('--viewport-height', `${height}px`);
+  root.setProperty('--virtual-w', `${displayMode === 'landscape' ? Math.max(width, height) : Math.min(width, height)}px`);
+  root.setProperty('--virtual-h', `${displayMode === 'landscape' ? Math.min(width, height) : Math.max(width, height)}px`);
 }
-// 手机端自动横屏：优先全屏 + 方向锁，失败时由 .mobile-portrait 的 CSS 旋转兜底。
+// 手机端开始关卡时尝试原生全屏和横屏锁定；WebView 拒绝时使用 CSS 横屏回退。
 async function requestLandscape(): Promise<void> {
   if (!touchDevice) return;
   syncOrientationFallback();
-  if (!matchMedia('(orientation: portrait)').matches) return;
+  if (displayMode !== 'landscape' || window.innerWidth >= window.innerHeight) return;
   try {
     if (!document.fullscreenElement) {
       await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
@@ -59,7 +57,7 @@ async function requestLandscape(): Promise<void> {
   } catch { /* 不支持全屏时继续尝试方向锁 */ }
   try {
     await window.screen.orientation?.lock?.('landscape');
-  } catch { /* 方向锁不可用时由 CSS 旋转展示横屏 */ }
+  } catch { /* WebView 不支持方向锁时继续使用 CSS 横屏回退 */ }
   syncOrientationFallback();
 }
 window.addEventListener('orientationchange', syncOrientationFallback);
@@ -112,6 +110,11 @@ const screens = new Screens(levels, data, {
     applyTheme();
     screens.showStart();
   },
+  orientationLabel: orientationButtonLabel,
+  toggleOrientation: () => {
+    toggleDisplayOrientation();
+    screens.showStart();
+  },
   // 玩法说明里的“重新播放新手教程”：清空已读记录即可。
   resetTutorial: () => {
     data.tutorialSeen = [];
@@ -129,8 +132,30 @@ const ui = {
   sound: byId<HTMLButtonElement>('sound'),
   music: byId<HTMLButtonElement>('music'),
   labels: byId<HTMLButtonElement>('labels'),
+  orientation: byId<HTMLButtonElement>('orientation'),
   speed: byId<HTMLSelectElement>('speed'),
 };
+
+function orientationButtonLabel(): string {
+  return '横竖屏切换';
+}
+
+function updateOrientationButton(): void {
+  const current = displayMode === 'landscape' ? '横屏' : '竖屏';
+  const next = displayMode === 'landscape' ? '竖屏' : '横屏';
+  ui.orientation.textContent = orientationButtonLabel();
+  ui.orientation.title = `当前${current}显示，点击切换为${next}`;
+  ui.orientation.setAttribute('aria-pressed', String(displayMode === 'landscape'));
+}
+
+function toggleDisplayOrientation(): void {
+  displayMode = displayMode === 'landscape' ? 'portrait' : 'landscape';
+  syncOrientationFallback();
+  renderer.resize();
+  updateOrientationButton();
+  if (displayMode === 'landscape') void requestLandscape();
+  else window.screen.orientation?.unlock?.();
+}
 
 function applySound(): void {
   audio.setEnabled(data.settings.sound);
@@ -238,6 +263,8 @@ ui.labels.addEventListener('click', () => {
   applyEnergyLabels();
   persist(data);
 });
+ui.orientation.addEventListener('click', toggleDisplayOrientation);
+updateOrientationButton();
 ui.speed.addEventListener('change', () => {
   game.speed = Number(ui.speed.value);
 });
@@ -246,14 +273,7 @@ input.onEscape = () => {
   screens.showLevels();
 };
 
-let landscapeKicked = false;
-document.addEventListener('pointerdown', () => {
-  audio.unlock();
-  if (!landscapeKicked) {
-    landscapeKicked = true;
-    void requestLandscape();
-  }
-}, { capture: true });
+document.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
 document.addEventListener('keydown', () => audio.unlock(), { capture: true });
 document.addEventListener('click', event => {
   if (event.target instanceof HTMLElement && event.target.closest('button')) audio.play('button');
@@ -276,7 +296,7 @@ function frame(now: number): void {
   }
   // 归一化坐标要换算成屏幕真实距离（菌核阻挡、领地判定都依赖它）。
   game.aspect = renderer.width / Math.max(1, renderer.height);
-  if (game.status === 'running') game.update(delta);
+  if (game.status === 'running' && !tutorial.visible) game.update(delta);
   tutorial.update(delta, game, currentIndex, game.status === 'running' && !screens.visible);
   renderer.render(game);
   updateHud();
@@ -289,6 +309,7 @@ applyMusic();
 applyEnergyLabels();
 game.showMenu();
 screens.showStart();
+document.body.classList.remove('app-booting');
 requestAnimationFrame(frame);
 
 // 本设备绑定了用户名时，启动后台比对服务器进度：服务器更晚保存就用服务器的。

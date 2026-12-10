@@ -3,9 +3,11 @@ import path from 'node:path';
 // 与 server.mjs 共用的进度数据库中间件（同一套读写逻辑）。
 import { createProgressMiddleware } from './progress-store.mjs';
 
-// base: './' 让打包结果可以放在服务器的任意子目录下
+// Public mount point shared by Nginx, generated assets, and the progress API.
 export default defineConfig({
-  base: './',
+  // The public site is mounted under /xjdz; emitting an absolute base also
+  // keeps assets correct when the server redirects /xjdz to /xjdz/.
+  base: '/xjdz/',
   server: { port: 5173 },
   plugins: [
     {

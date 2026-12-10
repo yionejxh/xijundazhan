@@ -12,6 +12,8 @@ interface Callbacks {
   play: (index: number) => void;
   refresh?: () => void;
   toggleTheme?: () => void;
+  toggleOrientation?: () => void;
+  orientationLabel?: () => string;
   resetTutorial?: () => void;
 }
 
@@ -59,6 +61,7 @@ export class Screens {
           <button class="primary play-button" data-action="play">${resumeIndex > 0 ? '继续战役' : 'PLAY GAME'}</button>
           <button class="secondary" data-action="levels">选择关卡</button>
           <button class="secondary" data-action="theme">${brand.toggleLabel}</button>
+          <button class="secondary" data-action="orientation">${this.callbacks.orientationLabel?.() ?? '横竖屏切换'}</button>
           <button class="text-button" data-action="guide">玩法说明</button>
           <button class="text-button" data-action="progress">进度存档 · ${activeUserName() ?? '本机'}</button>
         </div>
@@ -70,6 +73,7 @@ export class Screens {
     this.layer.querySelector('[data-action="levels"]')?.addEventListener('click', () => this.showLevels());
     this.layer.querySelector('[data-action="guide"]')?.addEventListener('click', () => this.showGuide());
     this.layer.querySelector('[data-action="theme"]')?.addEventListener('click', () => this.callbacks.toggleTheme?.());
+    this.layer.querySelector('[data-action="orientation"]')?.addEventListener('click', () => this.callbacks.toggleOrientation?.());
     this.layer.querySelector('[data-action="progress"]')?.addEventListener('click', () => this.showProgress());
   }
 

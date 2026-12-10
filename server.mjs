@@ -38,7 +38,8 @@ const server = http.createServer(async (request, response) => {
   try {
     if (await progressApi(request, response)) return;
     const url = new URL(request.url ?? '/', 'http://localhost');
-    const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    const requestPath = decodeURIComponent(url.pathname).replace(/^\/xjdz(?=\/|$)/, '') || '/';
+    const relative = requestPath.replace(/^\/+/, '');
     const candidate = path.join(dist, relative);
     // 防止路径穿越，只允许 dist 目录内的文件。
     if (!candidate.startsWith(dist)) {

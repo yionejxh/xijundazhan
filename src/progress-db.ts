@@ -3,7 +3,7 @@ import { deviceId } from './device';
 
 const ACTIVE_USER_KEY = 'microbe-defense-active-user';
 const USER_SAVE_PREFIX = 'microbe-defense-user:';
-const API_PATH = '/api/progress';
+const API_PATH = `${import.meta.env.BASE_URL}api/progress`;
 const NAME_PATTERN = /^[a-z0-9]{1,12}$/;
 const CODE_PREFIX = 'XJ1-';
 

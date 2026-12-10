@@ -221,18 +221,25 @@ export class Game {
    * 爆发期间不能再点，爆发结束后还要等 60 秒冷却。
    */
   burst(nodeId: string): boolean {
-    if (this.status !== 'running') return false;
-    const node = this.nodeById(nodeId);
-    if (!node || node.team === 'neutral') return false;
-    if ((node.burst ?? 0) > 0.2) return false;
-    if ((node.burstCooldown ?? 0) > 0) return false;
-    if (node.strength < BURST_COST + 4) return false;
+    if (!this.canBurst(nodeId)) return false;
+    const node = this.nodeById(nodeId)!;
     node.strength -= BURST_COST;
     node.burst = BURST_TIME;
     node.burstCooldown = BURST_COOLDOWN;
     node.pulse = 1;
     this.onSound?.('send');
     return true;
+  }
+
+  /** Whether this cell can start a burst right now; shared by input and rendering. */
+  canBurst(nodeId: string): boolean {
+    const node = this.nodeById(nodeId);
+    return this.status === 'running'
+      && !!node
+      && node.team !== 'neutral'
+      && node.strength >= BURST_COST + 4
+      && (node.burst ?? 0) <= 0.2
+      && (node.burstCooldown ?? 0) <= 0;
   }
 
   /** 冷却还剩几秒（0 表示随时能点），给界面画冷却环用。 */

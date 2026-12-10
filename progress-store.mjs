@@ -137,7 +137,8 @@ export function createProgressMiddleware(filePath) {
   const store = createProgressStore(filePath);
   return async function progressMiddleware(request, response, next) {
     const url = new URL(request.url ?? '/', 'http://localhost');
-    if (url.pathname !== '/api/progress') {
+    const pathname = url.pathname.replace(/^\/xjdz(?=\/|$)/, '') || '/';
+    if (pathname !== '/api/progress') {
       if (next) next();
       return false;
     }

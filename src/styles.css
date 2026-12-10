@@ -20,7 +20,8 @@ button:disabled { opacity: .38; cursor: default; }
 button.primary { color: #f5fff1; border-color: #68c759; background: linear-gradient(#68bd4d, #297e3d); box-shadow: inset 0 1px #eaffc844, 0 6px 20px #3dba4e33; }
 button.secondary { color: #d5e0e1; }
 button.large { min-height: 48px; padding: 12px 24px; }
-.app { display: grid; place-items: center; width: 100%; height: 100%; padding: 12px; }
+.app { display: grid; place-items: center; width: 100%; height: var(--viewport-height, 100vh); padding: 12px; }
+.app-booting .app, .app-booting .screen-layer { visibility: hidden; }
 .game-shell { position: relative; display: flex; flex-direction: column; width: min(1240px, 100%); height: min(800px, 100%); min-height: 300px; overflow: hidden; border: 1px solid #47616a; border-radius: 12px; background: #0a1721; box-shadow: 0 24px 90px #0009, inset 0 0 60px #4dbb9a12, 0 0 46px #64c78c14; }
 .game-hud { z-index: 1; display: flex; align-items: center; justify-content: space-between; flex: 0 0 58px; padding: 6px 20px; border-bottom: 1px solid #2a3d49; background: linear-gradient(110deg, #17242f, #101923 48%, #0b141e); box-shadow: 0 3px 12px #0008, inset 0 1px #ffffff08; }
 .level-info { display: flex; flex-direction: column; gap: 3px; }
@@ -36,11 +37,12 @@ button.large { min-height: 48px; padding: 12px 24px; }
 .footer { display: flex; align-items: center; justify-content: space-between; flex: 0 0 56px; gap: 14px; padding: 6px 14px; border-top: 1px solid #2a3d49; background: linear-gradient(#121d26, #0a1119); box-shadow: 0 -4px 14px #0004; }
 .actions { display: flex; gap: 6px; }
 .actions button { min-width: 62px; padding-inline: 12px; }
+#orientation { min-width: 84px; }
 .speed-control { display: flex; align-items: center; gap: 6px; padding: 0 5px; color: #8ea3b4; font-size: 11px; }
 .speed-control select { min-height: 36px; padding: 5px 8px; color: #d9e8dd; border: 1px solid #465966; border-radius: 6px; background: linear-gradient(#25333d, #141e27); font: inherit; font-size: 12px; }
 .control-hints { display: flex; gap: 18px; color: #718493; font-size: 11px; }
 
-.screen-layer { position: fixed; inset: 0; z-index: 10; overflow: auto; background: radial-gradient(ellipse at 12% 20%, #174b3e 0, transparent 38%), radial-gradient(ellipse at 85% 78%, #39315f 0, transparent 36%), radial-gradient(ellipse at 52% 42%, #1a3039 0, #0b1823 58%, #07101a 100%); animation: fade .22s ease both; }
+.screen-layer { position: fixed; inset: 0; z-index: 10; height: var(--viewport-height, 100vh); overflow: auto; background: radial-gradient(ellipse at 12% 20%, #174b3e 0, transparent 38%), radial-gradient(ellipse at 85% 78%, #39315f 0, transparent 36%), radial-gradient(ellipse at 52% 42%, #1a3039 0, #0b1823 58%, #07101a 100%); animation: fade .22s ease both; }
 .screen-layer::before { position: fixed; inset: 0; content: ""; opacity: .33; pointer-events: none; background-image: radial-gradient(circle at 12% 17%, #b0e1ff7a 0 1px, transparent 2px), radial-gradient(circle at 86% 23%, #87d9aa70 0 1px, transparent 2px), radial-gradient(circle at 68% 78%, #c090ff70 0 1px, transparent 2px), radial-gradient(circle at 29% 72%, #86e9c270 0 1px, transparent 2px); }
 .screen-layer.closing { opacity: 0; transition: opacity .15s ease; pointer-events: none; }
 .screen { position: relative; width: min(100%, 1060px); min-height: 100%; margin: auto; padding: max(28px, env(safe-area-inset-top)) max(28px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left)); }
@@ -165,13 +167,36 @@ button.large { min-height: 48px; padding: 12px 24px; }
 @media (max-width: 430px) {
   .hud-kicker { display: none; }.level-info strong { font-size: 13px; }.hud-center { gap: 6px; font-size: 10px; }.hud-center span:first-child { padding: 6px 8px; }.hud-center span:last-child { min-width: 58px; font-size: 13px; }
 }
-/* 竖屏强制横屏：元素转 90° 前的宽高由 JS 量好写进 --rot-w / --rot-h，
-   dvh 回退用 vh/vw（老内核不认 dvh，容器会塌成半屏）。 */
-.mobile-portrait .app,
-.mobile-portrait .screen-layer { position: fixed; inset: 0 auto auto 0; width: var(--rot-w, 100vh); height: var(--rot-h, 100vw); transform: rotate(90deg) translateY(-100%); transform-origin: top left; }
-.mobile-portrait .app { padding: 0; }
-.mobile-portrait .game-shell { width: 100%; height: 100%; border: 0; border-radius: 0; }
-.mobile-portrait .screen-layer { overflow: auto; }
+/* Virtual landscape fallback for WebViews that refuse a native orientation lock. */
+.virtual-landscape .app,
+.virtual-landscape .screen-layer { position: fixed; inset: 0 auto auto 0; width: var(--virtual-w, 100vh); height: var(--virtual-h, 100vw); transform: rotate(90deg) translateY(-100%); transform-origin: top left; }
+.virtual-landscape .app { padding: 0; }
+.virtual-landscape .game-shell { width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 0; }
+.virtual-landscape .screen-layer { overflow: hidden; }
+.virtual-landscape .screen { width: 100%; height: 100%; min-height: 0; max-width: none; overflow: auto; overscroll-behavior: contain; padding: clamp(10px, 2vw, 18px); }
+.virtual-landscape .start-screen { grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); align-content: center; gap: clamp(12px, 3vw, 34px); text-align: left; }
+.virtual-landscape .title-emblem { width: min(100%, 30vh); }
+.virtual-landscape .start-copy { width: 100%; justify-self: start; }
+.virtual-landscape .start-copy h1 { font-size: clamp(28px, 4.7vh, 42px); }
+.virtual-landscape .start-copy .kicker { font-size: clamp(8px, 1.5vh, 10px); }
+.virtual-landscape .subtitle { margin: clamp(7px, 1.4vh, 12px) 0; font-size: clamp(11px, 1.8vh, 14px); }
+.virtual-landscape .start-actions { justify-content: flex-start; gap: 7px; }
+.virtual-landscape .control-note { margin-top: 8px; font-size: 10px; }
+.virtual-landscape .health-note { margin-top: 6px; padding: 5px 8px; }
+
+/* Counterclockwise fallback when portrait mode is selected on a landscape device. */
+.virtual-portrait .app,
+.virtual-portrait .screen-layer { position: fixed; inset: 0 auto auto 0; width: var(--virtual-w, 100vw); height: var(--virtual-h, 100vh); transform: rotate(-90deg) translateX(-100%); transform-origin: top left; }
+.virtual-portrait .app { padding: 0; }
+.virtual-portrait .game-shell { width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 0; }
+.virtual-portrait .screen-layer { overflow: hidden; }
+.virtual-portrait .screen { width: 100%; height: 100%; min-height: 0; max-width: 650px; overflow: auto; overscroll-behavior: contain; padding: clamp(14px, 3vh, 24px); }
+.virtual-portrait .start-screen { grid-template-columns: 1fr; align-content: center; gap: 16px; text-align: center; }
+.virtual-portrait .title-emblem { width: min(100%, 65vh); }
+.virtual-portrait .start-copy { width: 100%; justify-self: center; }
+.virtual-portrait .start-copy h1 { font-size: clamp(30px, 9vh, 48px); }
+.virtual-portrait .subtitle { margin: 10px auto 16px; font-size: clamp(12px, 3vh, 16px); }
+.virtual-portrait .start-actions { justify-content: center; gap: 8px; }
 @media (max-height: 560px) and (max-width: 760px) {
   .start-screen { grid-template-columns: 35% 1fr; gap: 5vw; text-align: left; }
   .title-emblem { width: 100%; }.start-copy { justify-self: start; }.start-copy h1 { font-size: 42px; }.subtitle { margin: 8px 0 14px; }.control-note { margin-top: 10px; }

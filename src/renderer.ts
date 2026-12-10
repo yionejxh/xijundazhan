@@ -42,9 +42,8 @@ export class Renderer {
   private qualityCap = 2;
   /** 菌丝管身上的能量数字，默认显示，可在底栏关掉（关掉后靠数能量块）。 */
   showEnergy = true;
-  /** 竖屏兜底时整个界面被 CSS 旋转了 90°，触摸坐标要反向映射回来。 */
-  private rotated = false;
-
+  /** 旋转回退方向，用于把触点还原到画布坐标。 */
+  private rotation: 'clockwise' | 'counterclockwise' | null = null;
   constructor(private readonly canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d');
     if (!context) throw new Error('当前浏览器不支持 Canvas 2D');
@@ -54,13 +53,13 @@ export class Renderer {
   }
 
   resize(): void {
-    // 竖屏兜底用的是 CSS rotate(90deg)：getBoundingClientRect() 返回的是旋转后的包围盒，
-    // 宽高是互换的，照它设画布会把画面画成竖图再塞进横向框，只剩中间一截。
-    // 布局尺寸 offsetWidth/offsetHeight 不受 transform 影响，才是画布真正的宽高。
+    // Canvas pixels use the untransformed responsive layout size.
     const width = this.canvas.offsetWidth;
     const height = this.canvas.offsetHeight;
     if (width <= 0 || height <= 0) return;
-    this.rotated = document.body.classList.contains('mobile-portrait');
+    this.rotation = document.body.classList.contains('virtual-landscape')
+      ? 'clockwise'
+      : document.body.classList.contains('virtual-portrait') ? 'counterclockwise' : null;
     const ratio = Math.min(window.devicePixelRatio || 1, this.qualityCap);
     this.cssWidth = width;
     this.cssHeight = height;
@@ -96,15 +95,15 @@ export class Renderer {
 
   clientToBoard(clientX: number, clientY: number): Point {
     const rect = this.canvas.getBoundingClientRect();
-    if (this.rotated) {
-      // 界面顺时针转了 90°：屏幕 y 轴对应画面 x 轴，屏幕 x 轴对应画面 y 轴的反向，
-      // 直接按 rect 归一化会把触摸点映射到错误位置（点左边却在右边长菌丝）。
-      const vx = clientX - rect.left;
-      const vy = clientY - rect.top;
-      return {
-        x: vy / rect.height,
-        y: 1 - vx / rect.width,
-      };
+    if (this.rotation === 'clockwise') {
+      const x = clientY - rect.top;
+      const y = clientX - rect.left;
+      return { x: x / rect.height, y: 1 - y / rect.width };
+    }
+    if (this.rotation === 'counterclockwise') {
+      const x = clientY - rect.top;
+      const y = clientX - rect.left;
+      return { x: 1 - x / rect.height, y: y / rect.width };
     }
     return { x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height };
   }
@@ -655,6 +654,7 @@ export class Renderer {
     const x = node.x * this.cssWidth;
     const y = node.y * this.cssHeight;
     const color = COLORS[node.team];
+    const burstReady = game.canBurst(node.id);
     const tier = Math.min(4, node.tier);
     const radius = this.scale * (0.043 + Math.min(node.strength, 250) * 0.000035) * [0.88, 0.94, 1.02, 1.1, 1.2][tier];
     const selected = game.selected === node.id;
@@ -718,17 +718,17 @@ export class Renderer {
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    const membrane = this.cachedGradient(`membrane:${node.id}:${node.team}:${Math.round(radius)}`, () => {
+    const membrane = this.cachedGradient(`membrane:${node.id}:${node.team}:${Math.round(radius)}:${burstReady ? 'burst-ready' : 'normal'}`, () => {
       const gradient = ctx.createRadialGradient(x - radius * 0.34, y - radius * 0.4, radius * 0.04, x, y, radius * 1.1);
-      gradient.addColorStop(0, color.light);
-      gradient.addColorStop(0.32, color.core);
-      gradient.addColorStop(0.82, color.dark);
+      gradient.addColorStop(0, burstReady ? color.core : color.light);
+      gradient.addColorStop(0.32, burstReady ? color.dark : color.core);
+      gradient.addColorStop(0.82, burstReady ? color.dark : color.light);
       gradient.addColorStop(1, '#100e19');
       return gradient;
     });
     ctx.fillStyle = membrane;
     ctx.fill();
-    ctx.strokeStyle = color.light;
+    ctx.strokeStyle = burstReady ? color.dark : color.light;
     ctx.globalAlpha = 0.72;
     ctx.lineWidth = Math.max(1.5, radius * 0.07);
     ctx.stroke();
@@ -835,7 +835,7 @@ export class Renderer {
 
     const inner = this.cachedGradient(`inner:${node.id}:${node.team}:${Math.round(radius)}`, () => {
       const gradient = ctx.createRadialGradient(x - radius * 0.2, y - radius * 0.22, radius * 0.04, x, y, radius * 0.68);
-      gradient.addColorStop(0, `${color.light}8a`);
+      gradient.addColorStop(0, `${burstReady ? color.dark : color.light}8a`);
       gradient.addColorStop(1, '#090d16aa');
       return gradient;
     });
