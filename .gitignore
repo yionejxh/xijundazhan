@@ -8,6 +8,8 @@ dist
 .workbuddy/
 *.log
 
-# 进度数据库临时文件与本地测试产物
+# 进度数据库（运行时数据，不进版本库）与本地测试产物
+progress-db.json
 progress-db.json.tmp
 qa-*
+shots/

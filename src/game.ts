@@ -202,12 +202,27 @@ export class Game {
     if (this.status === 'menu') this.setStatus('running');
   }
 
-  /** 关卡序号映射到 0~1：前两关是教学不加压，越往后敌方产能与开局能量越强。 */
-  private get pressureScale(): number {
+  /** 战役序号；非战役的机制测试返回 0。 */
+  private get campaignNumber(): number {
     const match = /^stage-(\d+)$/.exec(this.level.id);
-    if (!match) return 0;
-    const index = Number(match[1]);
-    const scale = index <= 2 ? 0 : Math.min(1, (index - 2) / 160);
+    return match ? Number(match[1]) : 0;
+  }
+
+  /** 当前章节序号（1~8）；非战役关卡返回 0。 */
+  private get campaignChapter(): number {
+    const index = this.campaignNumber;
+    if (index <= 0) return 0;
+    return index <= 20 ? 1 : Math.min(8, 2 + Math.floor((index - 21) / 32));
+  }
+
+  /**
+   * 章节间的小幅加压：第一章为标准难度，此后每章只加 7%，第 8 章约为 1.5 倍基准。
+   * 差距刻意做小，难度主要来自布局、性格与敌群构成，而不是单纯拼数值。
+   */
+  private get pressureScale(): number {
+    const chapter = this.campaignChapter;
+    if (chapter <= 1) return 0;
+    const scale = Math.min(0.5, (chapter - 1) * 0.07);
     return this.rookie ? scale * 0.5 : scale;
   }
 

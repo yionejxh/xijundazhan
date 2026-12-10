@@ -25,7 +25,7 @@ const data = loadSave();
 function clampProgress(): void {
   data.unlocked = Math.min(data.unlocked, levels.length - 1);
   data.completed = data.completed.filter(index => index < levels.length);
-  data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1);
+  data.lastPlayed = Math.min(data.lastPlayed, levels.length - 1, data.unlocked);
 }
 // 线上快捷入口：/xjdz/?progress=20 一次性把本机存档推进到「已通过 20 关」。
 // 走单调合并，重复打开、或之后打到更靠后的关卡都不会把进度冲回去。
@@ -122,7 +122,8 @@ const screens = new Screens(levels, data, {
     void requestLandscape();
     audio.unlock();
     currentIndex = index;
-    data.lastPlayed = index;
+    // 重玩旧关不应把「继续战役」拉回去；继续位置只前进，不后退。
+    data.lastPlayed = Math.max(data.lastPlayed, index);
     persist(data);
     game.load(levels[index]);
     renderer.dragPoint = null;
@@ -191,24 +192,29 @@ function setText(element: HTMLElement, key: 'level' | 'status' | 'timer' | 'stag
 }
 
 function updateHud(): void {
-  const friendly = game.nodes.filter(node => node.team === 'friendly').length;
-  const hostile = game.nodes.filter(node => node.team !== 'friendly').length;
+  // 一次遍历统计：中立菌球不算敌方，否则 HUD 上的“敌方”会虚高。
+  let friendly = 0;
+  let hostile = 0;
+  for (const node of game.nodes) {
+    if (node.team === 'friendly') friendly += 1;
+    else if (node.team !== 'neutral') hostile += 1;
+  }
   setText(ui.level, 'level', `${game.level.chapter} · 进程 ${game.level.process} · ${game.level.name}`);
   setText(ui.status, 'status', `己方 ${friendly} · 敌方 ${hostile}`);
   const seconds = Math.floor(game.elapsed);
   setText(ui.timer, 'timer', `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`);
   setText(ui.stage, 'stage', `STAGE ${String(currentIndex + 1).padStart(3, '0')}`);
+  if (ui.tip.textContent !== game.level.description) ui.tip.textContent = game.level.description;
   const hideTip = tutorial.visible || game.tentacles.length > 0 || game.elapsed > 8;
   if (hideTip !== hudCache.tipHidden) {
     hudCache.tipHidden = hideTip;
     ui.tip.hidden = hideTip;
   }
   // 战况压力驱动音乐：敌群越多、菌丝越密、发生对撞，配器越紧张。
-  const hostiles = game.nodes.filter(node => node.team !== 'friendly' && node.team !== 'neutral').length;
   const activeLinks = game.tentacles.filter(link => link.team === 'friendly' && link.state !== 'retracting').length;
   const clashing = game.tentacles.some(link => link.state === 'clashing');
   audio.setIntensity(game.status === 'running'
-    ? Math.min(1, hostiles / 10 + activeLinks / 18 + (clashing ? 0.3 : 0))
+    ? Math.min(1, hostile / 10 + activeLinks / 18 + (clashing ? 0.3 : 0))
     : 0);
 }
 

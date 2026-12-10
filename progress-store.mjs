@@ -31,6 +31,11 @@ function sanitizeSave(input) {
       sound: settings.sound !== false,
       music: settings.music !== false,
       energyLabels: settings.energyLabels !== false,
+      // 与前端 normalizeSave 保持一致，别把新版设置项在写库时丢掉。
+      volume: typeof settings.volume === 'number' && Number.isFinite(settings.volume)
+        ? Math.min(1, Math.max(0, settings.volume)) : 1,
+      rookie: settings.rookie === true,
+      orientation: settings.orientation === 'portrait' ? 'portrait' : 'landscape',
     },
     theme,
     tutorialSeen,

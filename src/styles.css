@@ -34,7 +34,7 @@ button.large { min-height: 48px; padding: 12px 24px; }
 .canvas-wrap { position: relative; min-height: 0; flex: 1; overflow: hidden; background: radial-gradient(ellipse at 50% 45%, #18333a, #0b1721 80%); }
 #canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
 .stage-stamp { position: absolute; top: 15px; right: 16px; padding: 6px 9px; color: #bfd2d185; border: 1px solid #9ab8b329; border-radius: 5px; background: #07111a80; font-size: 10px; font-weight: 700; letter-spacing: .18em; pointer-events: none; }
-.drag-tip { position: absolute; top: 15px; left: 50%; padding: 8px 16px; color: #e1efdf; border: 1px solid #7fac826b; border-radius: 99px; background: linear-gradient(110deg, #10231ecc, #0a1715d9); box-shadow: 0 3px 18px #0008, inset 0 1px #ffffff12; font-size: 12px; transform: translateX(-50%); pointer-events: none; animation: breathe 2.2s ease-in-out infinite; }
+.drag-tip { position: absolute; top: 15px; left: 50%; width: min(720px, calc(100% - 32px)); padding: 8px 16px; color: #e1efdf; border: 1px solid #7fac826b; border-radius: 12px; background: linear-gradient(110deg, #10231ecc, #0a1715d9); box-shadow: 0 3px 18px #0008, inset 0 1px #ffffff12; font-size: 12px; line-height: 1.6; text-align: center; transform: translateX(-50%); pointer-events: none; animation: breathe 2.2s ease-in-out infinite; }
 .footer { display: flex; align-items: center; justify-content: space-between; flex: 0 0 56px; gap: 14px; padding: 6px 14px; border-top: 1px solid #2a3d49; background: linear-gradient(#121d26, #0a1119); box-shadow: 0 -4px 14px #0004; }
 .actions { display: flex; gap: 8px; }
 .actions button { min-width: 68px; padding-inline: 14px; }
@@ -96,11 +96,12 @@ button.large { min-height: 48px; padding: 12px 24px; }
 .process-card strong { font-size: 17px; }
 .level-grid { display: grid; grid-template-columns: repeat(4, minmax(145px, 1fr)); gap: 9px; }
 .chapter { grid-column: 1 / -1; margin: 17px 0 0; padding: 8px 0 4px; color: #78c58b; border-bottom: 1px solid #294039; font-size: 12px; letter-spacing: .08em; }
-.level-card { display: flex; flex-direction: column; align-items: flex-start; min-height: 102px; padding: 13px; text-align: left; border-color: #293946; border-radius: 9px; background: linear-gradient(145deg, #15232e, #0d1721); }
+.level-card { display: flex; flex-direction: column; align-items: flex-start; min-height: 148px; padding: 13px; text-align: left; border-color: #293946; border-radius: 9px; background: linear-gradient(145deg, #15232e, #0d1721); }
 .level-card:hover { border-color: #689773; background: linear-gradient(145deg, #1e352e, #101e25); box-shadow: 0 5px 18px #0007, inset 0 1px #ffffff13; }
 .level-index { color: #6cae80; font-size: 9px; letter-spacing: .15em; }
-.level-card strong { margin: 9px 0 auto; font-size: 15px; }
-.level-status { color: #81969e; font-size: 10px; }
+.level-card strong { margin: 8px 0 5px; font-size: 15px; }
+.level-brief { display: -webkit-box; overflow: hidden; margin-bottom: 10px; color: #91a6ad; font-size: 10.5px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.level-status { margin-top: auto; color: #81969e; font-size: 10px; }
 
 .result-screen { display: grid; place-items: center; }
 .result-card { width: min(100%, 480px); padding: 34px; text-align: center; border: 1px solid #3a4f5b; border-radius: 12px; background: linear-gradient(145deg, #172733, #0b131d); box-shadow: 0 20px 60px #0009, inset 0 1px #ffffff0b; animation: rise .35s ease both; }
@@ -174,6 +175,9 @@ button.large { min-height: 48px; padding: 12px 24px; }
   .start-copy { justify-self: center; }.start-copy h1 { font-size: 52px; }.start-copy .kicker { font-size: 9px; }
   .subtitle { margin: 12px auto 18px; font-size: 14px; }.start-actions { justify-content: center; }.control-note { margin-top: 15px; }
   .level-grid { grid-template-columns: repeat(2, minmax(120px, 1fr)); gap: 7px; }
+  .level-card { min-height: 140px; padding: 11px; }
+  .level-brief { font-size: 10px; line-height: 1.55; }
+  .drag-tip { top: 10px; width: calc(100% - 24px); padding: 6px 10px; font-size: 10.5px; line-height: 1.45; }
   .chapter-grid { grid-template-columns: 1fr; gap: 8px; }
   .chapter-card { min-height: 138px; padding: 14px 15px; }
   .process-grid { gap: 8px; }
@@ -285,7 +289,7 @@ body.theme-snow { color: #1d4861; background: radial-gradient(ellipse at 12% 6%,
 .theme-snow .screen-layer::before { opacity: .5; background-image: radial-gradient(circle at 12% 17%, #ffffff 0 2px, transparent 3px), radial-gradient(circle at 86% 23%, #ffffff 0 1.6px, transparent 3px), radial-gradient(circle at 68% 78%, #ffffff 0 2px, transparent 3px), radial-gradient(circle at 29% 72%, #ffffff 0 1.6px, transparent 3px); }
 .theme-snow .screen-head h2, .theme-snow .start-copy h1, .theme-snow .result-card h2 { color: #1b4560; text-shadow: 0 4px 18px #9dc8de55; }
 .theme-snow .kicker { color: #3f8fb8; }
-.theme-snow .subtitle, .theme-snow .result-copy, .theme-snow .chapter-subtitle, .theme-snow .chapter-progress, .theme-snow .level-status, .theme-snow .process-heading p, .theme-snow .progress-note, .theme-snow .progress-status, .theme-snow .count, .theme-snow .control-note { color: #4f768c; }
+.theme-snow .subtitle, .theme-snow .result-copy, .theme-snow .chapter-subtitle, .theme-snow .chapter-progress, .theme-snow .level-brief, .theme-snow .level-status, .theme-snow .process-heading p, .theme-snow .progress-note, .theme-snow .progress-status, .theme-snow .count, .theme-snow .control-note { color: #4f768c; }
 .theme-snow .chapter-card, .theme-snow .process-card, .theme-snow .level-card, .theme-snow .result-card, .theme-snow .progress-form, .theme-snow .guide-card { border-color: #b9d8e9; background: linear-gradient(145deg, #ffffff, #e8f4fc); box-shadow: 0 6px 18px #7ea7bd26, inset 0 1px #ffffff; }
 .theme-snow .chapter-card:hover, .theme-snow .level-card:hover, .theme-snow .process-card:hover { border-color: #7fb6d2; background: linear-gradient(145deg, #ffffff, #dcefFB); }
 .theme-snow .chapter-card strong, .theme-snow .process-card strong, .theme-snow .level-card strong, .theme-snow .process-heading h3, .theme-snow .chapter-index, .theme-snow .level-index { color: #1d4d67; }

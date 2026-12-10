@@ -157,6 +157,7 @@ export class Screens {
       ['连接', '按住绿色菌球拖到目标后松手，菌丝会一节节生长，每长一节消耗能量；接通后持续输送细胞。'],
       ['触手上限', '菌球下面的小圆圈是它能同时伸出的菌丝数量：能量 10 以下 1 条，10-49 两条，50-99 三条，100 以上四条。'],
       ['切割', '从空白处按住并划过菌丝，松手后才切断。切口两侧的能量会按回缩进度逐步退回菌球。'],
+      ['开局节奏', '每关开局敌方会先争夺中立菌落，不会立刻扑向你；越靠后的章节宽限期越短。趁这段时间占下最近的补给点，再决定主攻方向。'],
       ['能量爆发', '双击自己的菌球：花 14 点能量，接下来 5 秒它出丝更快、输送更密；用过要等 60 秒冷却（菌球外圈的冷却环会慢慢补齐）。抢关键菌球时用，别在空地上浪费。'],
       ['连击奖励', '3 秒内连续占领两只不同的菌球算连击，连击越高，全体己方菌球分到的奖励能量越多。同一只菌球反复易手不算。敌方同样会打连击、也会开爆发。'],
       ['能量数字', '菌丝管身上的数字就是它存着的能量，一颗能量块 = 1 点，数块也能读。主页「设置」里可以隐藏数字。'],
@@ -238,7 +239,10 @@ export class Screens {
     const input = this.layer.querySelector<HTMLInputElement>('#progress-name')!;
     const status = this.layer.querySelector<HTMLElement>('#progress-status')!;
     const codeArea = this.layer.querySelector<HTMLTextAreaElement>('#progress-code')!;
+    // 异步请求可能乱序返回：只让最新一次操作改写状态文字，避免“已保存”被迟到的探测结果覆盖。
+    let statusVersion = 0;
     const setStatus = (text: string, tone: 'ok' | 'warn' | 'info' = 'info'): void => {
+      statusVersion += 1;
       status.textContent = text;
       status.dataset.tone = tone;
     };
@@ -293,8 +297,10 @@ export class Screens {
     input.addEventListener('blur', () => {
       const normalized = normalizeUserName(input.value);
       if (!normalized) return;
+      const version = statusVersion;
       void probeProgress(normalized).then(probe => {
-        if (!probe) return;
+        // 探测期间已经开始保存/读取，或名字又被改过：这条旧结果直接丢弃。
+        if (!probe || version !== statusVersion || normalizeUserName(input.value) !== normalized) return;
         if (!probe.exists) {
           setStatus(`名字「${normalized}」未被占用，保存后会绑定到本机。`, 'ok');
         } else if (probe.ownerTag && probe.ownerTag !== deviceTag()) {
@@ -381,7 +387,7 @@ export class Screens {
           const cleared = this.data.completed.includes(index);
           return `<button class="level-card" data-level="${index}" ${unlocked ? '' : 'disabled'}>
             <span class="level-index">STAGE ${String(index + 1).padStart(3, '0')}</span>
-            <strong>${level.name}</strong><span class="level-status">${cleared ? '已通关 · 再挑战' : unlocked ? '开始挑战' : '通关前一关后解锁'}</span>
+            <strong>${level.name}</strong><span class="level-brief">${level.description}</span><span class="level-status">${cleared ? '已通关 · 再挑战' : unlocked ? '开始挑战' : '通关前一关后解锁'}</span>
           </button>`;
         }).join('');
         return `<section class="process-group ${processUnlocked ? '' : 'locked'}">

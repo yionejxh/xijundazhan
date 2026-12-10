@@ -89,7 +89,7 @@ describe('AI 人格', () => {
     game.startSelection('a');
     expect(game.selected).toBe('a');
     // 跑足够长的时间，让 AI 至少发射一条触手。
-    for (let step = 0; step < 600; step += 1) game.update(1 / 60);
+    for (let step = 0; step < 1200; step += 1) game.update(1 / 60);
     expect(game.tentacles.some(link => link.team !== 'friendly')).toBe(true);
     expect(game.selected).toBe('a');
   });

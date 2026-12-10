@@ -188,7 +188,7 @@ export class AudioManager {
     this.volume = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
     if (this.musicBus && this.context) {
       this.musicBus.gain.setTargetAtTime(
-        Math.max(0.0001, 0.26 * this.volume), this.context.currentTime, 0.06,
+        Math.max(0.0001, 0.46 * this.volume), this.context.currentTime, 0.06,
       );
     }
   }
@@ -247,9 +247,9 @@ export class AudioManager {
 
     const bus = context.createGain();
     bus.gain.setValueAtTime(0.0001, now);
-    // 手机外放普遍偏小：音乐总线抬到 0.26（原来 0.15），音效走另一条链路、音量不变，
-    // 所以抬音量不会把点击音一起放大，音乐也不会盖住操作反馈。
-    bus.gain.exponentialRampToValueAtTime(Math.max(0.0001, 0.26 * this.volume), now + 1.6);
+    // 手机外放普遍偏小：音乐总线抬到 0.46，音效按同一比例放大，
+    // 让「音量 100%」在手机外放上也能听清，同时保留 0% 的静音档。
+    bus.gain.exponentialRampToValueAtTime(Math.max(0.0001, 0.46 * this.volume), now + 1.6);
     bus.connect(context.destination);
     this.musicBus = bus;
 
@@ -510,7 +510,8 @@ export class AudioManager {
     oscillator.type = type;
     oscillator.frequency.setValueAtTime(frequency, start);
     oscillator.frequency.exponentialRampToValueAtTime(Math.max(40, frequency + slide), start + duration);
-    const level = Math.max(0.0001, volume * this.volume);
+    // 音效整体再抬一档：原来满音量只有 0.045，手机外放几乎听不见。
+    const level = Math.min(0.9, Math.max(0.0001, volume * this.volume * 1.8));
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.exponentialRampToValueAtTime(level, start + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);

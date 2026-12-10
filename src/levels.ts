@@ -1,6 +1,7 @@
 import type { CoreSeed, LevelDefinition, NodeSeed, Team } from './types';
 import { segmentHitsCore } from './geometry';
 import { campaignChapters } from './campaign';
+import { buildCampaignLevels } from './campaign-levels';
 
 type Cell = [x: number, y: number, team: Team, strength: number, shield?: number, core?: boolean];
 
@@ -134,110 +135,46 @@ export const levels: LevelDefinition[] = [
   ], '最终战场里有三支敌对菌群。灵活切断并改道，完成全面清除。'),
 ];
 
-const processOpeners = ['前哨', '分流', '夹击', '决战'];
-const lanes = [0.19, 0.35, 0.5, 0.65, 0.81];
-
-function seededRandom(seed: number): () => number {
-  let value = seed >>> 0;
-  return () => {
-    value = (value * 1664525 + 1013904223) >>> 0;
-    return value / 0x100000000;
-  };
-}
-
-function generatedStage(id: number, chapterIndex: number, processIndex: number, mission: number): LevelDefinition {
-  const chapter = campaignChapters[chapterIndex];
-  const random = seededRandom(id * 92821 + processIndex * 371 + mission * 17);
-  const difficulty = (chapterIndex - 1) * 8 + processIndex * 8 + mission;
-  const cells: Cell[] = [];
-  const allyCount = [1, 2 + Number(mission >= 6), 2 + Number(mission >= 6), 3][processIndex];
-  const foeBase = [1, 2, 2, 3][processIndex];
-  const foeCount = Math.min(5, foeBase + Math.floor((mission - 1) / (processIndex === 3 ? 2 : 4)) + Number(chapterIndex >= 5));
-  const ordinaryNeutralCount = [0, 1 + Number(mission >= 5), 2 + Number(mission >= 5), 1 + Number(mission >= 5)][processIndex];
-  const neutralCount = chapter.rule === 'spores' || chapter.rule === 'singularity'
-    ? Math.min(4, Math.max(1, ordinaryNeutralCount) + Math.floor((mission - 1) / 3))
-    : Math.min(4, ordinaryNeutralCount);
-  const laneOffset = processIndex * 2 + mission;
-
-  for (let i = 0; i < allyCount; i += 1) {
-    const y = processIndex === 0 ? 0.5 + (random() - 0.5) * 0.12
-      : processIndex === 1 ? lanes[i === 0 ? 0 : 4 - (i % 2) * 2]
-        : lanes[(i * 2 + laneOffset) % lanes.length];
-    const strength = Math.max(19, 37 - Math.floor(difficulty * 0.18) + Math.floor(random() * 9));
-    cells.push([0.13 + (i % 2) * 0.055, y, 'friendly', strength]);
-  }
-
-  for (let i = 0; i < neutralCount; i += 1) {
-    const y = lanes[(i + laneOffset + 1) % lanes.length];
-    const spread = processIndex === 2 ? 0.32 : 0.24;
-    const x = 0.5 - spread / 2 + i * (spread / Math.max(1, neutralCount - 1)) + (random() - 0.5) * 0.025;
-    const strength = Math.max(13, 20 + Math.floor(mission * 0.8) + Math.floor(random() * 7));
-    const isCore = chapter.rule === 'singularity' && i === Math.floor(neutralCount / 2);
-    const shield = chapter.rule === 'shields' ? 9 + Math.floor(mission * 1.4) : undefined;
-    cells.push([x, y, 'neutral', strength, shield, isCore]);
-  }
-
-  const hostileTeams: Team[] = chapter.rule === 'triad'
-    ? ['enemy', 'violet', 'amber']
-    : chapter.rule === 'aggressive'
-      ? ['violet', 'enemy']
-      : chapter.rule === 'singularity'
-        ? ['violet', 'amber', 'enemy']
-        : ['enemy', 'violet'];
-  for (let i = 0; i < foeCount; i += 1) {
-    const y = processIndex === 0 ? 0.5 + (i % 2 ? 0.16 : -0.16)
-      : lanes[(i * 2 + laneOffset + 2) % lanes.length];
-    const x = processIndex === 3 ? 0.76 - (i % 2) * 0.05 : 0.87 - (i % 2) * 0.06;
-    const team = hostileTeams[(i + Math.floor((mission - 1) / 3)) % hostileTeams.length];
-    const strength = Math.max(18, 22 + Math.floor(difficulty * 0.55) + Math.floor(random() * 8));
-    const shield = chapter.rule === 'shields' ? 12 + mission * 2 : undefined;
-    cells.push([x, y, team, strength, shield]);
-  }
-
-  const processName = chapter.processes[processIndex];
-  const title = `${processOpeners[processIndex]} · ${processName} ${String(mission).padStart(2, '0')}`;
-  const description = `${chapter.ruleDescription} 本进程第 ${mission} 关：先建立安全补给线，再抢占侧翼，避免多线输送被对手截断。`;
-  const level = stage(id, title, cells, description);
-  // 中后期战役加入菌核地形，位置按种子固定，重玩时布局一致。
-  if (chapterIndex >= 2) {
-    const candidates = [
-      { x: 0.5, y: 0.5 }, { x: 0.37, y: 0.5 }, { x: 0.63, y: 0.5 },
-      { x: 0.5, y: 0.22 }, { x: 0.5, y: 0.78 }, { x: 0.66, y: 0.32 },
-    ];
-    const count = chapterIndex >= 5 ? 2 : 1;
-    const trial: CoreSeed[] = [];
-    for (let i = 0; i < count; i += 1) {
-      const spot = candidates[Math.floor(random() * candidates.length)];
-      const radius = 0.048 + random() * 0.014;
-      if (trial.some(item => Math.hypot(item.x - spot.x, item.y - spot.y) < 0.2)) continue;
-      const next = [...trial, { id: `k${i}`, x: spot.x, y: spot.y, radius }];
-      if (coreSafe(level.nodes, next)) trial.push(next[next.length - 1]);
-    }
-    level.cores = trial;
-  }
-  return level;
-}
-
-let nextId = 21;
-for (let chapterIndex = 1; chapterIndex < campaignChapters.length; chapterIndex += 1) {
-  for (let processIndex = 0; processIndex < 4; processIndex += 1) {
-    for (let mission = 1; mission <= 8; mission += 1) {
-      levels.push(generatedStage(nextId, chapterIndex, processIndex, mission));
-      nextId += 1;
-    }
-  }
-}
+// 第 21 关起使用独立战役脚本：每关有专属名称、战术提示与布局。
+levels.push(...buildCampaignLevels(21));
 
 export function validateLevels(data: LevelDefinition[]): void {
   const ids = new Set<string>();
+  const names = new Set<string>();
+  const layouts = new Set<string>();
+  const shapes = new Set<string>();
   for (const current of data) {
     if (ids.has(current.id)) throw new Error(`重复关卡：${current.id}`);
+    if (names.has(current.name)) throw new Error(`重复关卡名称：${current.name}`);
+    if (!current.description.trim()) throw new Error(`${current.id}：缺少战术提示`);
     ids.add(current.id);
+    names.add(current.name);
+    const layoutSignature = JSON.stringify({
+      nodes: current.nodes.map(({ x, y, team, strength, shield, core, personality }) => [x, y, team, strength, shield, core, personality]),
+      cores: (current.cores ?? []).map(({ x, y, radius }) => [x, y, radius]),
+    });
+    if (layouts.has(layoutSignature)) throw new Error(`${current.id}：战场布局与数值完全重复`);
+    layouts.add(layoutSignature);
     const nodeIds = new Set(current.nodes.map(item => item.id));
     if (nodeIds.size !== current.nodes.length) throw new Error(`${current.id}：节点编号重复`);
     if (!current.nodes.some(item => item.team === 'friendly')) throw new Error(`${current.id}：缺少玩家菌球`);
     if (!current.nodes.some(item => item.team !== 'friendly' && item.team !== 'neutral')) throw new Error(`${current.id}：缺少敌对菌球`);
+    for (let index = 0; index < current.nodes.length; index += 1) {
+      const node = current.nodes[index];
+      if (node.x < 0.05 || node.x > 0.95 || node.y < 0.05 || node.y > 0.95) throw new Error(`${current.id}：菌球 ${node.id} 越界`);
+      if (!Number.isFinite(node.strength) || node.strength <= 0) throw new Error(`${current.id}：菌球 ${node.id} 初始能量无效`);
+      for (const other of current.nodes.slice(index + 1)) {
+        if (Math.hypot(node.x - other.x, node.y - other.y) < 0.105) throw new Error(`${current.id}：菌球 ${node.id} 与 ${other.id} 重叠`);
+      }
+    }
     const cores = current.cores ?? [];
+    // 坐标级去重：数值、护膜可以不同，但“站位一模一样”的关卡仍会被判重复。
+    const shape = JSON.stringify({
+      nodes: current.nodes.map(node => [node.x.toFixed(3), node.y.toFixed(3), node.team]).sort(),
+      cores: cores.map(item => [item.x.toFixed(3), item.y.toFixed(3), item.radius.toFixed(3)]).sort(),
+    });
+    if (shapes.has(shape)) throw new Error(`${current.id}：战场站位与已有重复`);
+    shapes.add(shape);
     for (const item of cores) {
       if (item.x < 0 || item.x > 1 || item.y < 0 || item.y > 1) throw new Error(`${current.id}：菌核越界`);
       for (const node of current.nodes) {

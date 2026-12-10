@@ -30,7 +30,10 @@ async function serveFile(response, filePath) {
     'Content-Length': info.size,
     'Cache-Control': filePath.endsWith('index.html') ? 'no-cache' : 'public, max-age=3600',
   });
-  createReadStream(filePath).pipe(response);
+  const stream = createReadStream(filePath);
+  // 文件在 stat 之后被替换/删除时，流会报错；不监听会让整个进程崩掉。
+  stream.on('error', () => response.destroy());
+  stream.pipe(response);
   return true;
 }
 
@@ -41,8 +44,9 @@ const server = http.createServer(async (request, response) => {
     const requestPath = decodeURIComponent(url.pathname).replace(/^\/xjdz(?=\/|$)/, '') || '/';
     const relative = requestPath.replace(/^\/+/, '');
     const candidate = path.join(dist, relative);
-    // 防止路径穿越，只允许 dist 目录内的文件。
-    if (!candidate.startsWith(dist)) {
+    // 防止路径穿越，只允许 dist 目录内的文件（前缀比较要带上分隔符，
+    // 否则 dist-evil 这类同名前缀目录也会被放行）。
+    if (candidate !== dist && !candidate.startsWith(dist + path.sep)) {
       response.writeHead(403).end('Forbidden');
       return;
     }

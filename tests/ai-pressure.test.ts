@@ -20,7 +20,7 @@ describe('关卡越往后敌方越强', () => {
     const late = new Game({ ...base, id: 'stage-200', nodes });
     const a = early.nodeById('e')!;
     const b = late.nodeById('e')!;
-    expect(b.strength).toBeGreaterThan(a.strength + 10);
+    expect(b.strength).toBeGreaterThan(a.strength + 5);
     expect(b.productionInterval).toBeLessThan(a.productionInterval);
   });
 

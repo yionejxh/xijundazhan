@@ -124,7 +124,7 @@ describe('敌方 AI 独立思维', () => {
         { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 120 },
       ],
     });
-    for (let step = 0; step < 600; step += 1) game.update(1 / 60);
+    for (let step = 0; step < 1200; step += 1) game.update(1 / 60);
     const enemyLinks = game.tentacles.filter(link => link.team === 'enemy');
     expect(enemyLinks.length).toBeGreaterThan(0);
   });

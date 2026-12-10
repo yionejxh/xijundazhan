@@ -132,9 +132,11 @@ export async function saveProgress(name: string, data: SaveData, takeover = fals
   if (response?.status === 200) {
     const stamp = Number(response.payload.updatedAt);
     const updatedAt = Number.isFinite(stamp) ? stamp : Date.now();
-    writeEnvelope(name, mergeProgress(data, readEnvelope(name)?.data ?? data), updatedAt);
+    // 与写入本机镜像时保持同一份合并结果，避免界面拿到的还是合并前的旧数据。
+    const merged = mergeProgress(data, readEnvelope(name)?.data ?? data);
+    writeEnvelope(name, merged, updatedAt);
     bindUser(name);
-    return { entry: { name, data, updatedAt, mode: 'server' }, mode: 'server' };
+    return { entry: { name, data: merged, updatedAt, mode: 'server' }, mode: 'server' };
   }
   // 服务器不可用（静态托管 / 离线）：写本机镜像，跨设备改用存档码。
   const updatedAt = Date.now();
