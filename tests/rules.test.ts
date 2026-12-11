@@ -85,9 +85,10 @@ describe('能量收支', () => {
     const before = game.nodeById('b')!.strength + theirs.length;
     run(game, 1.5);
     const after = game.nodeById('b')!.strength + theirs.length;
-    // 缩短的长度换成了菌球里的能量：总量基本不变（只有对撞消耗）。
+    // 缩短的长度换成了菌球里的能量：总量基本不变（只有对撞摩擦）。
+    // 劣势方现在掉得更快（最多 2 倍），所以允许的摩擦上限相应放宽。
     expect(theirs.length).toBeLessThan(16);
-    expect(after).toBeGreaterThan(before - 6);
+    expect(after).toBeGreaterThan(before - 11);
   });
 
   it('满仓又没有出线时，多出来的能量直接丢弃，不会攒着', () => {
@@ -214,5 +215,39 @@ describe('每只菌球的动作互不干扰', () => {
     expect(game.connect('a', 'b')).toBe(true);
     expect(game.connect('a', 'b')).toBe(true);
     expect(game.tentacles).toHaveLength(1);
+  });
+});
+
+describe('AI 边界与单条菌丝的输出频率', () => {
+  it('AI 不能切玩家的菌丝，玩家自己可以', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 60 },
+      { id: 'b', x: 0.7, y: 0.5, team: 'enemy', strength: 60 },
+    ]), { ai: false });
+    const mine = link(game, 'a', 'b', 'friendly', 12);
+    game.cutTentacle(mine.id, 0.5, 'ai');
+    // AI 这一刀必须被拦掉：线原样挂着。
+    expect(mine.state).toBe('connected');
+    game.cutTentacle(mine.id, 0.5, 'player');
+    expect(mine.state).toBe('cutting');
+  });
+
+  it('输出频率按单条菌丝的长度分档，和菌球存粮无关', () => {
+    // 同一个菌球、同样的存粮，只改这条线的长度：远线投入多、档位高，送得更快。
+    const deliver = (length: number): number => {
+      const game = new Game(level([
+        { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 300 },
+        { id: 'b', x: 0.85, y: 0.5, team: 'friendly', strength: 10 },
+        { id: 'e', x: 0.95, y: 0.08, team: 'enemy', strength: 200 },
+      ]), { ai: false });
+      const target = game.nodeById('b')!;
+      target.capacity = 9999;
+      const t = link(game, 'a', 'b', 'friendly', length);
+      t.requiredLength = length;
+      const before = target.strength;
+      run(game, 3);
+      return target.strength - before;
+    };
+    expect(deliver(18)).toBeGreaterThan(deliver(4));
   });
 });

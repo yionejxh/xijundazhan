@@ -9,7 +9,7 @@ import { normalizeTheme, type ThemeId } from './theme';
 export type Difficulty = 'standard' | 'normal' | 'rookie';
 
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
-  standard: '标准', normal: '普通', rookie: '菜鸟',
+  standard: '困难', normal: '普通', rookie: '菜鸟',
 };
 
 export function normalizeDifficulty(value: unknown, legacyRookie?: unknown): Difficulty {
@@ -25,7 +25,7 @@ export interface Settings {
   energyLabels: boolean;
   /** 总音量 0~1，音乐与音效按同一比例缩放。 */
   volume: number;
-  /** 难度档位，默认标准（保持原难度）。 */
+  /** 难度档位：困难 = 电脑会像老手一样打；普通 / 菜鸟依次放宽。 */
   difficulty: Difficulty;
   /** 移动端虚拟显示方向，默认横屏。 */
   orientation: 'landscape' | 'portrait';

@@ -100,7 +100,7 @@ export class Screens {
       row('能量数字', '关掉后靠数菌丝上的能量块读数', toggle('energyLabels', settings.energyLabels, '显示', '隐藏')),
       row('横竖屏', '手机竖屏时旋转成横屏显示', toggle('orientation', settings.orientation === 'landscape', '横屏', '竖屏', ' wide')),
       `<div class="settings-row">
-        <div class="settings-copy"><strong>难度</strong><span>普通 = 原来的菜鸟档；菜鸟比普通再宽松一档</span></div>
+        <div class="settings-copy"><strong>难度</strong><span>困难 = 电脑像老手一样打；普通 = 原来的菜鸟档；菜鸟最宽松</span></div>
         <div class="settings-segment">${(['standard', 'normal', 'rookie'] as const).map(value =>
           `<button type="button" data-difficulty="${value}" class="${settings.difficulty === value ? 'on' : ''}">${DIFFICULTY_LABEL[value]}</button>`).join('')}</div>
       </div>`,
@@ -175,7 +175,7 @@ export class Screens {
       ['能量爆发', '双击自己的菌球：花 14 点能量，接下来 5 秒它出丝更快、输送更密。爆发是整个阵营共享的，同阵营 60 秒只能爆一次，倒计时显示在顶部「爆发」标签里。'],
       ['连击奖励', '3 秒内连续占领两只不同的菌球算连击，连击越高，全体己方菌球分到的奖励能量越多。同一只菌球反复易手不算。敌方同样会打连击、也会开爆发。'],
       ['能量数字', '菌丝管身上的数字就是它存着的能量，一颗能量块 = 1 点，数块也能读。主页「设置」里可以隐藏数字。'],
-      ['难度', '设置里可选三档：标准是原版难度；普通沿用旧「菜鸟模式」参数；菜鸟在普通基础上再放缓敌方开局能量、产能与出手节奏。'],
+      ['难度', '设置里可选三档：困难是最高难度，电脑会像老手一样抢补给、集火和处决；普通沿用旧「菜鸟模式」参数；菜鸟在普通基础上再放缓敌方产能与出手节奏。'],
       ['对撞与撤退', '两条菌丝相向生长会撞在一起互相消耗，接触点随双方能量推来推去；能量占优的一方会把对面慢慢顶回去，劣势时要么增援、要么切掉这条线止损。切哪条只收哪条，其他菌丝照常输送和对峙。'],
       ['菌核', '深色菌核无法穿透，菌丝必须绕路。'],
       ['闭合领地', '三条己方菌丝首尾相接围成闭环后，圈内敌方菌球会被持续抽走能量，分给闭环上的菌球。'],

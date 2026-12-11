@@ -43,6 +43,8 @@ export interface Tentacle {
   cutReach?: number;
   clashTimer: number;
   clashWith?: number;
+  /** 这条线是什么时候开始对撞的：困难档用来判断「顶了这么久还没进展，换目标」。 */
+  clashBeganAt?: number;
   displayFraction?: number;
   clashAnchor?: number;
   cutRetraction?: boolean;
@@ -71,10 +73,10 @@ const PERSONAS: Personality[] = ['aggressive', 'guardian', 'opportunist', 'venge
  */
 const CLASH_STYLE: Record<Personality, { hold: number; nerve: number }> = {
   // nerve = 对面要强出多少倍才肯认输；0 表示只看能量底线，不按强弱服软。
-  aggressive: { hold: 3, nerve: 0 },
-  guardian: { hold: 12, nerve: 1.6 },
-  opportunist: { hold: 8, nerve: 2 },
-  vengeful: { hold: 5, nerve: 2.8 },
+  aggressive: { hold: 2, nerve: 0 },
+  guardian: { hold: 6, nerve: 1.8 },
+  opportunist: { hold: 4, nerve: 2.2 },
+  vengeful: { hold: 3, nerve: 3 },
 };
 
 /**
@@ -239,7 +241,7 @@ export class Game {
   }
 
   /**
-   * 章节间的小幅加压：第一章为标准难度，此后每章只加 7%，第 8 章约为 1.5 倍基准。
+   * 章节间的小幅加压：第一章不加压，此后每章加 7%，第 8 章约为 1.5 倍基准。
    * 差距刻意做小，难度主要来自布局、性格与敌群构成，而不是单纯拼数值。
    */
   private get pressureScale(): number {
@@ -249,13 +251,25 @@ export class Game {
     return scale * this.ease.pressure;
   }
 
-  /** 三档难度的放宽系数：普通沿用原菜鸟参数，菜鸟在它基础上再松一档。 */
+  /**
+   * 三档难度的系数（小于 1 = 更快 / 更凶）：
+   * 困难是「老手」档——电脑产能更快、出手更密、章节加压更狠、输送更凶；
+   * 普通沿用原菜鸟参数；菜鸟在它基础上再松一档。
+   */
   private get ease(): { production: number; cadence: number; pressure: number; output: number } {
     switch (this.difficulty) {
       case 'rookie': return { production: 1.62, cadence: 1.9, pressure: 0.15, output: 0.82 };
       case 'normal': return { production: 1.3, cadence: 1.5, pressure: 0.5, output: 1 };
-      default: return { production: 1, cadence: 1, pressure: 1, output: 1 };
+      // 第一章回到原版参数，别把刚上手的人按死；第二章起才是老手节奏。
+      default: return this.campaignChapter <= 1
+        ? { production: 1, cadence: 1, pressure: 1, output: 1 }
+        : { production: 0.78, cadence: 0.66, pressure: 1.35, output: 1.16 };
     }
+  }
+
+  /** 困难档的「老手模式」：第一章不动真格，第二章起才用抓空窗、分兵这些手段。 */
+  private get veteran(): boolean {
+    return this.difficulty === 'standard' && this.campaignChapter >= 2;
   }
 
   private productionInterval(team: Team): number {
@@ -307,11 +321,14 @@ export class Game {
     return match ? Number(match[1]) <= 3 : false;
   }
 
-  /** 体型档位：和触手上限用同一组阈值，输出频率每档只差 10%。 */
-  private sizeTier(strength: number): number {
-    if (strength >= 100) return 3;
-    if (strength >= 50) return 2;
-    if (strength >= 10) return 1;
+  /**
+   * 单条菌丝的档位：只看这条线自己的长度（近线短、远线长），每档只差 10%。
+   * 同一菌球伸出的几条线各算各的，不会因为菌球变胖就整片一起加速。
+   */
+  private linkTier(length: number): number {
+    if (length >= 15) return 3;
+    if (length >= 11) return 2;
+    if (length >= 6) return 1;
     return 0;
   }
 
@@ -559,19 +576,23 @@ export class Game {
 
   cutTentacle(id: number, fraction = 0.5, actor: 'player' | 'ai' = 'player'): void {
     const tentacle = this.tentacles.find(item => item.id === id);
-    if (!tentacle || !this.isActiveLink(tentacle) || actor === 'player' && tentacle.team !== 'friendly') return;
+    if (!tentacle || !this.isActiveLink(tentacle)) return;
+    // 谁都不能切别人的线：玩家只能切己方，AI 只能切自己阵营。
+    if (actor === 'player' && tentacle.team !== 'friendly') return;
+    if (actor === 'ai' && tentacle.team === 'friendly') return;
     if (actor === 'player') this.onSound?.('cut');
     // 切哪条就只收哪条：哪怕正在对撞，其他菌丝也照常输送/对峙，不做全队回缩。
     if (tentacle.state === 'connected') {
+      // AI 只切自己伸出去的进攻线，切点会算到刚好能压死目标的位置；
+      // 玩家的线在上一行就被拦掉了，这里碰不到。
       const cutAt = actor === 'ai' ? this.aiCutFraction(tentacle, fraction) : fraction;
       this.startConnectedCut(tentacle, cutAt);
     } else this.retractTentacle(tentacle);
   }
 
   /**
-   * AI 的切点：菌丝长度就是能量，前端够长就该把目标直接吃下来，
-   * 而不是固定切在 60% 处、只削掉一层血又把大半能量收回自家菌球。
-   * 只有当整条触手都不够压穿目标时才按原比例撤退（这时候是保能量，不是进攻）。
+   * AI 的切点：菌丝长度就是能量，前端够长就该把目标直接吃下来。
+   * 只对「自己伸出去的进攻线」使用，永远不会碰玩家那条。
    */
   private aiCutFraction(tentacle: Tentacle, fallback: number): number {
     const target = this.nodeById(tentacle.to);
@@ -784,10 +805,11 @@ export class Game {
         tentacle.clashTimer += delta;
         while (tentacle.clashTimer >= CLASH_TICK) {
           tentacle.clashTimer -= CLASH_TICK;
-          // 对撞本身要耗能量：差距不大时两边一样疼，差距拉开后劣势方掉得更快（最多 1.6 倍），
+          // 对撞本身要耗能量：差距不大时两边一样疼，差距拉开后劣势方掉得更快（最多 2 倍），
           // 这样强的一方是靠“磨”把对面磨穿的，不会出现瞬间接上的判定。
           const ratio = Math.max(0.001, source.strength) / Math.max(0.001, otherSource.strength);
-          const bias = ratio >= 1.2 ? Math.min(1.6, ratio) : ratio <= 1 / 1.2 ? Math.max(0.625, ratio) : 1;
+          const cap = this.veteran ? 2 : 1.6;
+          const bias = ratio >= 1.2 ? Math.min(cap, ratio) : ratio <= 1 / 1.2 ? Math.max(1 / cap, ratio) : 1;
           source.strength = Math.max(0, source.strength - CLASH_FRICTION / bias);
           otherSource.strength = Math.max(0, otherSource.strength - CLASH_FRICTION * bias);
           source.pulse = 0.55;
@@ -835,9 +857,9 @@ export class Game {
       }
       if (tentacle.state !== 'connected') continue;
       tentacle.sendTimer += delta;
-      // 输出频率只看体型档位（<10 / 10-49 / 50-99 / 100+），每档只快 10%，
-      // 不再按能量线性加速——存粮多只是更耐打，不会变成喷泉。
-      const rate = 1.5 * (1 + 0.1 * this.sizeTier(source.strength))
+      // 输出频率只看这条菌丝自己的长度档位，和源菌球存了多少能量无关：
+      // 一个菌球伸出的几条线各跑各的节奏，不会因为存粮多就整片一起变快。
+      const rate = 1.5 * (1 + 0.1 * this.linkTier(tentacle.requiredLength))
         * ((source.burst ?? 0) > 0 ? BURST_OUTPUT : 1)
         * (source.team === 'friendly' ? 1 : this.ease.output);
       // 输出强度跟着存粮走：只剩几格时只肯慢慢送，攒起来才会全速输出。
@@ -1122,6 +1144,8 @@ export class Game {
         second.clashWith = first.id;
         first.clashTimer = 0;
         second.clashTimer = 0;
+        first.clashBeganAt = this.elapsed;
+        second.clashBeganAt = this.elapsed;
         // 接触点取「两条菌丝都已经覆盖到」的位置：谁都不会一帧缩掉半截，
         // 之后由能量强弱把这个点慢慢顶过去。
         const meeting = Math.max(0.04, Math.min(0.96, Math.min(shownFirst, 1 - shownSecond)));
@@ -1166,6 +1190,7 @@ export class Game {
     link.displayFraction = undefined;
     link.clashAnchor = undefined;
     link.clashWith = undefined;
+    link.clashBeganAt = undefined;
   }
 
   private releaseClashPartner(tentacle: Tentacle): void {
@@ -1249,8 +1274,19 @@ export class Game {
       const hopeless = style.nerve > 0 && nerve > 0
         && rivalStrength > 0 && rivalStrength > source.strength * nerve;
       // 能量见底，或明显打不过：只丢这一条，能量收回去守家。
-      if (source.strength <= style.hold || hopeless) {
+      const hold = this.veteran ? style.hold : style.hold + 3;
+      if (source.strength <= hold || hopeless) {
         this.cutTentacle(clash.id, 0.6, 'ai');
+        return;
+      }
+      // 困难档：两边都还有存粮却顶了 10 秒还没结果，说明僵住了。
+      // 高手不会在一条线上干耗——收线换个目标，逼玩家跟着跑。
+      const stalemate = this.veteran
+        && clash.clashBeganAt !== undefined
+        && this.elapsed - clash.clashBeganAt > 10
+        && source.strength > 55;
+      if (stalemate) {
+        this.cutTentacle(clash.id, 0.55, 'ai');
         return;
       }
       // 不打算撤的时候，敢拼的性格会顺手点一次爆发：输送提速 1.8 倍，
@@ -1291,11 +1327,17 @@ export class Game {
         const warChest = Math.min(10, Math.max(0, source.strength - 40) * 0.08);
         let score = (target.team === 'neutral' ? 26 : target.team === 'friendly' ? 30 : 16)
           - Math.min(20, deficit * 0.13) - target.shield * 0.45 - distance * 20 - cost * 0.22
-          + support * 14 + (target.core ? 6 : 0) + hub * 6
+          + support * 14 + (target.core ? 6 : 0) + (this.veteran ? hub * 10 : hub * 6)
           + pressure + warChest;
         if (feedsBlob) score += 12;
-        // 明显啃不动的目标别硬上，真人不会拿 50 去撞 120。
-        if (target.team !== 'neutral' && target.strength > source.strength * 1.35 && support === 0) score -= 9;
+        if (this.veteran) {
+          // 专挑刚被抽干、还没补回来的那只：这是玩家最容易露出的破绽。
+          if (target.team === 'friendly' && target.strength < 28) score += 13;
+          // 同一个目标已经有两支在打，就分一支去别处，让玩家两头救不过来。
+          if (support >= 2) score -= 8;
+        }
+        // 明显啃不动的目标别硬上，但门槛不能太高——否则 AI 会一路缩着不打。
+        if (target.team !== 'neutral' && target.strength > source.strength * 1.9 && support === 0) score -= 5;
         if (incoming.some(link => link.from === target.id)) score += 16;
         if (outgoing.some(link => link.to === target.id)) score -= 34;
         // 残血又已经有人压上去：这是收网窗口，别让它喘回来。
@@ -1369,6 +1411,8 @@ export class Game {
    */
   private tryAiCut(source: GameNode, persona: Personality): boolean {
     if (this.tutorialLevel) return false;
+    // 困难档的第一章也留着这一手：处决刀太狠，前期用它会直接把新玩家打退。
+    if (this.difficulty === 'standard' && this.campaignChapter <= 1) return false;
     if (this.elapsed < this.aiCutReadyAt) return false;
     const team = source.team;
     const finishers = this.tentacles
@@ -1377,8 +1421,8 @@ export class Game {
         const target = this.nodeById(link.to);
         if (!target || target.team === team) return null;
         const need = Math.max(0, target.strength + target.shield) + 1;
-        // 要留出余量：刚够数就切，等于把这条线白送，真人不会这么急。
-        if (link.length < need * 1.4) return null;
+        // 要留一点余量：刚够数就切等于把这条线白送。
+        if (link.length < need * 1.15) return null;
         // 目标越值钱越值得这一刀；顺手补掉残血的也算。
         const value = 8 + Math.min(18, target.strength * 0.14)
           + (target.core ? 8 : 0)
@@ -1388,9 +1432,9 @@ export class Game {
       .filter((item): item is { link: Tentacle; score: number } => Boolean(item))
       .sort((a, b) => b.score - a.score);
     const best = finishers[0];
-    if (!best || best.score < 16) return false;
+    if (!best || best.score < 12) return false;
     this.cutTentacle(best.link.id, 0.65, 'ai');
-    const nerve = persona === 'aggressive' ? 4.5 : persona === 'guardian' ? 6 : 5;
+    const nerve = persona === 'aggressive' ? 3.5 : persona === 'guardian' ? 5 : 4;
     this.aiCutReadyAt = this.elapsed + nerve;
     return true;
   }
