@@ -20,6 +20,8 @@ const LINK_BONUS = 0.9;
 /** 能量爆发：双击菌球先付这些能量，换一段出丝与输送的加速窗口。 */
 export const BURST_COST = 14;
 export const BURST_TIME = 5;
+/** 爆发期间输送频率的倍率：要能一眼看出来在猛送。 */
+const BURST_OUTPUT = 2.4;
 /** 爆发是阵营级的：同一阵营 60 秒内只能有一只菌球爆发。 */
 export const BURST_COOLDOWN = 60;
 /** 两次占领间隔在这个秒数内、且不是同一只菌球，才算一次连击。 */
@@ -132,6 +134,8 @@ export class Game {
   onSound?: (name: SoundName) => void;
 
   private readonly aiTimers = new Map<string, number>();
+  /** 上一次 AI 主动切线的时间：避免敌人每一拍都在剪。 */
+  private aiCutReadyAt = 0;
   /** 每个阵营共享的爆发冷却结束时刻：同阵营 60 秒只能爆一次。 */
   private readonly burstReadyAt = new Map<Team, number>();
   /** 进场后是否冻结：由界面在开战时打开，等玩家的第一个动作再放行。 */
@@ -297,6 +301,20 @@ export class Game {
     while (node.tier > 0 && node.strength < downgrade[node.tier - 1]) node.tier -= 1;
   }
 
+  /** 前三关是纯教学：AI 不用处决刀，出手也放慢一点，别把新玩家按死。 */
+  private get tutorialLevel(): boolean {
+    const match = /^stage-(\d+)$/.exec(this.level.id);
+    return match ? Number(match[1]) <= 3 : false;
+  }
+
+  /** 体型档位：和触手上限用同一组阈值，输出频率每档只差 10%。 */
+  private sizeTier(strength: number): number {
+    if (strength >= 100) return 3;
+    if (strength >= 50) return 2;
+    if (strength >= 10) return 1;
+    return 0;
+  }
+
   // 能量决定触手上限：<10 一条，10-49 两条，50-99 三条，100+ 四条。
   maxTentacles(node: GameNode): number {
     if (node.strength >= 100) return 4;
@@ -337,6 +355,16 @@ export class Game {
   /** 该阵营的爆发冷却还剩几秒（0 表示随时能点），HUD 与输入层共用。 */
   burstReadyIn(team: Team): number {
     return Math.max(0, (this.burstReadyAt.get(team) ?? 0) - this.elapsed);
+  }
+
+  /** 这个阵营还有几秒爆发结束（0 表示没在爆发），给 HUD 显示用。 */
+  burstRemaining(team: Team): number {
+    let left = 0;
+    for (const node of this.nodes) {
+      if (node.team !== team) continue;
+      left = Math.max(left, node.burst ?? 0);
+    }
+    return left;
   }
 
   /** 兼容旧调用：不带参数时看己方的冷却。 */
@@ -679,7 +707,7 @@ export class Game {
       if (!source || !target || source.team !== tentacle.team) continue;
       tentacle.pulse = Math.max(0, tentacle.pulse - delta * 1.8);
       if (tentacle.state === 'extending') {
-        const burst = (source.burst ?? 0) > 0 ? 1.9 : 1;
+        const burst = (source.burst ?? 0) > 0 ? 2.2 : 1;
         // 前伸稍慢一点，方便看清两条菌丝在中途对撞、按性格决定顶还是撤。
         const growthRate = (this.level.mechanic === 'surge' ? 6.4 : 4.9) * burst;
         const growth = Math.min(growthRate * delta, source.strength, tentacle.requiredLength - tentacle.length);
@@ -807,9 +835,10 @@ export class Game {
       }
       if (tentacle.state !== 'connected') continue;
       tentacle.sendTimer += delta;
-      // 输出频率随能量平缓上升：再富的菌球也只比普通菌球快一点，不做成喷泉。
-      const rate = (1.3 + Math.min(1, source.strength * 0.014))
-        * ((source.burst ?? 0) > 0 ? 1.8 : 1)
+      // 输出频率只看体型档位（<10 / 10-49 / 50-99 / 100+），每档只快 10%，
+      // 不再按能量线性加速——存粮多只是更耐打，不会变成喷泉。
+      const rate = 1.5 * (1 + 0.1 * this.sizeTier(source.strength))
+        * ((source.burst ?? 0) > 0 ? BURST_OUTPUT : 1)
         * (source.team === 'friendly' ? 1 : this.ease.output);
       // 输出强度跟着存粮走：只剩几格时只肯慢慢送，攒起来才会全速输出。
       // 这样低能量菌球不会被“刚产出就抽干”，而是边打边慢慢长大。
@@ -1161,7 +1190,7 @@ export class Game {
         this.aiTimers.set(source.id, timer);
         continue;
       }
-      const cadenceBase = this.level.mechanic === 'aggressive' ? 0.6 : 0.9;
+      const cadenceBase = this.tutorialLevel ? 0.95 : this.level.mechanic === 'aggressive' ? 0.56 : 0.82;
       // 性格决定出手频率：激进更急，保守更慢，投机与记仇居中。
       const pace = source.personality === 'aggressive' ? 0.72
         : source.personality === 'guardian' ? 1.12
@@ -1229,6 +1258,10 @@ export class Game {
       this.maybeAiBurst(source, persona, rivalSource ?? null, true);
     }
 
+    // 玩家最常用的一招是「把能量全灌到一个菌球、再挑最弱的打」。
+    // 所以敌人也得会掐补给：谁在抽我家菌球、谁在给对面最肥的那只输血，就断谁。
+    this.tryAiCut(source, persona);
+
     // 菌核危险时回收一条触手，利用逐步返还的能量争取防守时间。
     // 只回收「给自家菌球送增援」的线：正在打敌人的那条是战线，切断等于前功尽弃，
     // 之前正因为把进攻线也当回收对象，AI 每次快打穿就自己撤线，永远啃不动。
@@ -1249,19 +1282,26 @@ export class Game {
         const hub = this.tentacles.filter(link => link.from === target.id && link.team === target.team && this.isActiveLink(link)).length;
         // 只按「相对劣势」扣分并封顶：双方挂机都会涨到 200，按绝对能量线性扣会让 AI 判定永远不值得打。
         const deficit = Math.max(0, target.strength - source.strength);
+        // 谁在给对面最肥的那只输血：打掉它比硬啃本体划算，这是拆「集火流」的关键。
+        const feedsBlob = this.tentacles
+          .filter(link => link.from === target.id && link.team === target.team && this.isActiveLink(link))
+          .some(link => (this.nodeById(link.to)?.strength ?? 0) > 55);
         // 僵持越久越要主动打破，手里囤够能量也该找事做——高手不会把菌球养到上限再等。
         const pressure = Math.min(14, Math.max(0, this.elapsed - 18) * 0.1);
         const warChest = Math.min(10, Math.max(0, source.strength - 40) * 0.08);
         let score = (target.team === 'neutral' ? 26 : target.team === 'friendly' ? 30 : 16)
           - Math.min(20, deficit * 0.13) - target.shield * 0.45 - distance * 20 - cost * 0.22
-          + support * 14 + (target.core ? 6 : 0) + hub * 4
+          + support * 14 + (target.core ? 6 : 0) + hub * 6
           + pressure + warChest;
+        if (feedsBlob) score += 12;
+        // 明显啃不动的目标别硬上，真人不会拿 50 去撞 120。
+        if (target.team !== 'neutral' && target.strength > source.strength * 1.35 && support === 0) score -= 9;
         if (incoming.some(link => link.from === target.id)) score += 16;
         if (outgoing.some(link => link.to === target.id)) score -= 34;
         // 残血又已经有人压上去：这是收网窗口，别让它喘回来。
         if (target.strength < source.strength * 0.5 && support > 0) score += 12;
         // 玩家刚打下来、能量还很低：防线没站稳，正是反打的时候。
-        if (target.team === 'friendly' && target.strength < 18) score += 10;
+        if (target.team === 'friendly' && target.strength < 18) score += 6;
         if (persona === 'aggressive') {
           score += target.team === 'friendly' ? 15 : 0;
           if (target.strength < source.strength * 0.75) score += 9;
@@ -1269,7 +1309,7 @@ export class Game {
           score -= target.team === 'friendly' ? 7 : 0;
           score += support * 5;
         } else if (persona === 'opportunist') {
-          if (target.strength < 20) score += 13;
+          if (target.strength < 20) score += 9;
           if (target.shield > 0) score -= 9;
           if (support === 0) score += 6;
         } else if (target.id === source.grudge) {
@@ -1320,6 +1360,39 @@ export class Game {
     // 出手前一瞬间的爆发判断由性格决定：冲阵型撞硬目标、捡漏型收尾、记仇型找仇人。
     this.maybeAiBurst(source, persona, best.target, false);
     this.launchTentacle(source, best.target);
+  }
+
+  /**
+   * AI 的「处决刀」：自己这条进攻线攒下的能量已经够压死目标时，
+   * 一刀切在目标跟前，把靠目标那半段整股灌进去，直接把菌球打下来。
+   * （切自己的线不会伤到自己，只有靠目标那半段会结算到目标身上。）
+   */
+  private tryAiCut(source: GameNode, persona: Personality): boolean {
+    if (this.tutorialLevel) return false;
+    if (this.elapsed < this.aiCutReadyAt) return false;
+    const team = source.team;
+    const finishers = this.tentacles
+      .filter(link => link.state === 'connected' && link.team === team)
+      .map(link => {
+        const target = this.nodeById(link.to);
+        if (!target || target.team === team) return null;
+        const need = Math.max(0, target.strength + target.shield) + 1;
+        // 要留出余量：刚够数就切，等于把这条线白送，真人不会这么急。
+        if (link.length < need * 1.4) return null;
+        // 目标越值钱越值得这一刀；顺手补掉残血的也算。
+        const value = 8 + Math.min(18, target.strength * 0.14)
+          + (target.core ? 8 : 0)
+          + (target.strength < 18 ? 6 : 0);
+        return { link, score: value };
+      })
+      .filter((item): item is { link: Tentacle; score: number } => Boolean(item))
+      .sort((a, b) => b.score - a.score);
+    const best = finishers[0];
+    if (!best || best.score < 16) return false;
+    this.cutTentacle(best.link.id, 0.65, 'ai');
+    const nerve = persona === 'aggressive' ? 4.5 : persona === 'guardian' ? 6 : 5;
+    this.aiCutReadyAt = this.elapsed + nerve;
+    return true;
   }
 
   /** 点不点爆发由性格说了算；不够格就什么也不做。 */

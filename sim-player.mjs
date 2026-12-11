@@ -58,6 +58,7 @@ function play(level, seconds = 180) {
 }
 
 const perChapter = Number(process.argv[2] ?? 12);
+const onlyChapter = Number(process.argv[3] ?? 0);
 const groups = new Map();
 for (const level of levels) {
   const match = /^stage-(\d+)$/.exec(level.id);
@@ -69,6 +70,7 @@ for (const level of levels) {
   groups.set(chapter, bucket);
 }
 for (const [chapter, all] of [...groups].sort((a, b) => a[0] - b[0])) {
+  if (onlyChapter && chapter !== onlyChapter) continue;
   const picked = all.length <= perChapter
     ? all
     : Array.from({ length: perChapter }, (_, i) => all[Math.floor((i + 0.5) * all.length / perChapter)]);

@@ -208,9 +208,13 @@ function updateHud(): void {
     : game.status === 'menu' ? '已暂停'
       : `己方 ${friendly} · 敌方 ${hostile}`;
   setText(ui.status, 'status', statusText);
-  // 爆发是阵营级的：这里显示己方距离下一次可用的秒数。
+  // 爆发是阵营级的：正在爆发就显示剩余秒数，否则显示距离下一次可用还有多久。
+  const burstLeft = game.burstRemaining('friendly');
   const burstReady = game.burstReadyIn('friendly');
-  setText(ui.burst, 'burst', burstReady > 0 ? `爆发 ${Math.ceil(burstReady)}s` : '爆发就绪');
+  setText(ui.burst, 'burst', burstLeft > 0
+    ? `爆发中 ${Math.ceil(burstLeft)}s`
+    : burstReady > 0 ? `爆发 ${Math.ceil(burstReady)}s` : '爆发就绪');
+  ui.burst.classList.toggle('active', burstLeft > 0);
   const pauseLabel = game.status === 'menu' ? '继续' : '暂停';
   if (ui.pause.textContent !== pauseLabel) {
     ui.pause.textContent = pauseLabel;

@@ -33,6 +33,7 @@ button.large { min-height: 48px; padding: 12px 24px; }
 .hud-center #timer { min-width: 68px; padding: 6px 9px; color: #d9e7d7; border: 1px solid #52684f88; border-radius: 6px; background: #14231d; font-size: 15px; letter-spacing: .09em; text-align: center; }
 /* 爆发倒计时：阵营级冷却，替代原来每只菌球身上的冷却环。 */
 .hud-center .burst-status { padding: 6px 10px; color: #7a5a13; border: 1px solid #e3b34a88; border-radius: 99px; background: #ffe9a8; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.hud-center .burst-status.active { color: #3b2400; border-color: #ffd25a; background: #ffd75e; box-shadow: 0 0 10px #ffcf5a88; }
 /* 暂停键放在 HUD 最右侧、比其它控件更大，手机上也留足点击面积。 */
 .hud-pause { min-width: 62px; min-height: 34px; padding: 6px 14px; color: #0d2a20; border: 1px solid #8fe0b0; border-radius: 8px; background: linear-gradient(#c8ffdd, #8fe6ae); box-shadow: 0 2px 8px #0a2f1f55, inset 0 1px #ffffffcc; font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .05em; cursor: pointer; }
 .hud-pause:hover { filter: brightness(1.06); }
@@ -286,6 +287,7 @@ body.theme-snow { color: #1d4861; background: radial-gradient(ellipse at 12% 6%,
 .theme-snow .hud-center .hud-status { color: #2e5f79; border-color: #c3dcec; background: #ffffffb8; }
 .theme-snow .hud-center #timer { color: #24576f; border-color: #b9d8e8; background: #ffffffd0; }
 .theme-snow .hud-center .burst-status { color: #8a5a00; border-color: #f0c46a; background: #fff0c2; }
+.theme-snow .hud-center .burst-status.active { color: #3b2400; border-color: #e8a91f; background: #ffd75e; }
 .theme-snow .hud-pause { color: #0c3324; border-color: #7fd3a2; background: linear-gradient(#d6ffe6, #9cedb8); box-shadow: 0 2px 8px #7aa89440, inset 0 1px #ffffff; }
 .theme-snow .canvas-wrap { background: #e9f5fe; }
 .theme-snow .stage-stamp { color: #5d8ba3b0; border-color: #8fb8cf55; background: #ffffffa6; }
