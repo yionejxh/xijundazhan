@@ -145,17 +145,42 @@ describe('三档难度', () => {
 });
 
 describe('每只菌球的动作互不干扰', () => {
-  it('已经有反向连线时，再连一次不会把对方那条收回去', () => {
+  it('玩家反向拖线会把旧线收回，再从自己这边重新长出去', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.4, team: 'friendly', strength: 60 },
+      { id: 'b', x: 0.2, y: 0.6, team: 'friendly', strength: 40 },
+      { id: 'e', x: 0.8, y: 0.5, team: 'enemy', strength: 40 },
+    ]));
+    expect(game.connect('a', 'b')).toBe(true);
+    const forward = game.tentacles[0];
+    forward.state = 'connected';
+    forward.length = forward.requiredLength;
+    const before = game.nodeById('a')!.strength + game.nodeById('b')!.strength + forward.length;
+
+    // 玩家把方向反过来：不需要先切断，旧线自动回缩，新的从 b 长向 a。
+    expect(game.connect('b', 'a')).toBe(true);
+    expect(forward.state).toBe('retracting');
+    const back = game.tentacles.find(item => item.from === 'b' && item.to === 'a');
+    expect(back?.state).toBe('extending');
+
+    run(game, 3);
+    expect(back?.state).toBe('connected');
+    expect(forward.length).toBe(0);
+    // 收回的长度逐帧退成能量，中途不会蒸发；新的那条线本身也存着能量，一并计入。
+    const stored = game.nodes.filter(node => node.team === 'friendly')
+      .reduce((sum, node) => sum + node.strength + (node.reserve ?? 0), 0);
+    const inLines = game.tentacles.reduce((sum, item) => sum + item.length, 0);
+    expect(stored + inLines).toBeGreaterThanOrEqual(before);
+  });
+
+  it('同向再拖一次不会叠出第二条线', () => {
     const game = new Game(level([
       { id: 'a', x: 0.2, y: 0.4, team: 'friendly', strength: 40 },
       { id: 'b', x: 0.2, y: 0.6, team: 'friendly', strength: 40 },
       { id: 'e', x: 0.8, y: 0.5, team: 'enemy', strength: 40 },
     ]));
     expect(game.connect('a', 'b')).toBe(true);
-    const forward = game.tentacles[0];
-    expect(game.connect('b', 'a')).toBe(true);
-    // 反向已有连线：直接沿用，不动 a 那条。
-    expect(forward.state).toBe('extending');
-    expect(game.tentacles.filter(item => item.state !== 'retracting')).toHaveLength(1);
+    expect(game.connect('a', 'b')).toBe(true);
+    expect(game.tentacles).toHaveLength(1);
   });
 });

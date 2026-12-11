@@ -454,11 +454,13 @@ export class Game {
     return this.connect(from, target.id);
   }
 
+  // 玩家主动连线允许“改向”：目标本来有一条反向线时，把那条收回再往自己要的方向长。
+  // AI 走 launchTentacle 的默认分支，绝不替别的菌球收线。
   connect(fromId: string, toId: string): boolean {
     if (!this.canSend(fromId, toId)) return false;
     const source = this.nodeById(fromId)!;
     const target = this.nodeById(toId)!;
-    const launched = this.launchTentacle(source, target);
+    const launched = this.launchTentacle(source, target, true);
     // 只有玩家自己的操作才清空选择；AI 出手绝不能打断玩家正在进行的连线。
     if (launched) {
       this.selected = null;
@@ -467,7 +469,7 @@ export class Game {
     return launched;
   }
 
-  private launchTentacle(source: GameNode, target: GameNode): boolean {
+  private launchTentacle(source: GameNode, target: GameNode, replaceReverse = false): boolean {
     if (this.blocksLine(source, target)) {
       this.onSound?.('blocked');
       return false;
@@ -475,11 +477,12 @@ export class Game {
     if (!this.canExtend(source, target)) return false;
     const same = this.tentacles.find(link => link.from === source.id && link.to === target.id && this.isActiveLink(link));
     if (same) return true;
-    // 同阵营已经有一条反向连线时直接沿用，不再把对方那条缩回去：
-    // 每只菌球的动作只作用在自己身上，不能替别人收线。
-    if (source.team === target.team
-      && this.tentacles.some(link => this.isActiveLink(link) && link.from === target.id && link.to === source.id)) {
-      return true;
+    // 同阵营已经有一条反向连线时：
+    // 玩家主动拖线 = 改向，把旧的收回（长度逐帧退成能量）再往自己要的方向长，不用先切断；
+    // AI 不传这个开关，只加自己这条，绝不替别人收线。
+    if (replaceReverse && source.team === target.team) {
+      const reverse = this.tentacles.filter(link => this.isActiveLink(link) && link.from === target.id && link.to === source.id);
+      for (const link of reverse) this.retractTentacle(link);
     }
     this.tentacles.push({
       id: ++this.unitId,
