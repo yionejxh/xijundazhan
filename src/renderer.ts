@@ -1,4 +1,3 @@
-import { BURST_COOLDOWN } from './game';
 import type { Game } from './game';
 import { CORE_STYLES, paintBackground, type ThemeId } from './theme';
 import type { GameNode, Point, Team } from './types';
@@ -12,12 +11,14 @@ const PERSONA_COLOR: Record<string, string> = {
   aggressive: '#ff8a5c', guardian: '#7fc4ff', opportunist: '#ffd76a', vengeful: '#ff7fb0',
 };
 
+// 统一改成浅色：菌球在雪地背景上要一眼看清，深色膜只会糊成一团。
+// 己方是同一套浅绿，档次只靠大小区分；敌方保留色相但整体提亮，方便分辨阵营。
 const COLORS: Record<Team, { core: string; light: string; dark: string; glow: string }> = {
-  friendly: { core: '#73ef6b', light: '#d1ff8e', dark: '#138744', glow: '#63ff7460' },
-  enemy: { core: '#ef4659', light: '#ffb8a8', dark: '#811d42', glow: '#ff365a70' },
-  violet: { core: '#b35cff', light: '#ecc2ff', dark: '#592aa1', glow: '#a94dff70' },
-  amber: { core: '#ffb82e', light: '#fff1a1', dark: '#a84a19', glow: '#ff9b3270' },
-  neutral: { core: '#9aabb0', light: '#ecf3ea', dark: '#46545a', glow: '#c9edff35' },
+  friendly: { core: '#8df58a', light: '#eaffd9', dark: '#63c96d', glow: '#8dffa066' },
+  enemy: { core: '#ff9aa2', light: '#ffe3dd', dark: '#e57a86', glow: '#ff9aa266' },
+  violet: { core: '#c9a6ff', light: '#f1e4ff', dark: '#a98ae6', glow: '#c9a6ff66' },
+  amber: { core: '#ffd08a', light: '#fff2d6', dark: '#e8b168', glow: '#ffd08a66' },
+  neutral: { core: '#cfdde2', light: '#f7fcfd', dark: '#a9bcc4', glow: '#d8f0ff44' },
 };
 
 export class Renderer {
@@ -616,9 +617,8 @@ export class Renderer {
     const x = node.x * this.cssWidth;
     const y = node.y * this.cssHeight;
     const color = COLORS[node.team];
-    const burstReady = game.canBurst(node.id);
     const tier = Math.min(4, node.tier);
-    const radius = this.scale * (0.046 + Math.min(node.strength, 250) * 0.000035) * [0.88, 0.94, 1.02, 1.1, 1.2][tier];
+    const radius = this.scale * (0.053 + Math.min(node.strength, 250) * 0.000038) * [0.9, 0.96, 1.03, 1.1, 1.18][tier];
     const selected = game.selected === node.id;
     const wobble = Math.sin(time * 1.6 + node.x * 17 + node.y * 9) * 0.025;
 
@@ -694,17 +694,16 @@ export class Renderer {
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    const membrane = this.cachedGradient(`membrane:${node.id}:${node.team}:${Math.round(radius)}:${burstReady ? 'burst-ready' : 'normal'}`, () => {
+    const membrane = this.cachedGradient(`membrane:${node.id}:${node.team}:${Math.round(radius)}`, () => {
       const gradient = ctx.createRadialGradient(x - radius * 0.34, y - radius * 0.4, radius * 0.04, x, y, radius * 1.1);
-      gradient.addColorStop(0, burstReady ? color.core : color.light);
-      gradient.addColorStop(0.32, burstReady ? color.dark : color.core);
-      gradient.addColorStop(0.82, burstReady ? color.dark : color.light);
-      gradient.addColorStop(1, '#100e19');
+      gradient.addColorStop(0, color.light);
+      gradient.addColorStop(0.58, color.core);
+      gradient.addColorStop(1, color.dark);
       return gradient;
     });
     ctx.fillStyle = membrane;
     ctx.fill();
-    ctx.strokeStyle = burstReady ? color.dark : color.light;
+    ctx.strokeStyle = color.light;
     ctx.globalAlpha = 0.72;
     ctx.lineWidth = Math.max(1.5, radius * 0.07);
     ctx.stroke();
@@ -749,76 +748,34 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 能量爆发：菌球外圈两层反向脉冲环，看得出正在加速。
-    if ((node.burst ?? 0) > 0) {
-      ctx.save();
-      ctx.strokeStyle = '#ffe58a';
-      ctx.shadowColor = '#ffd75e';
-      ctx.shadowBlur = radius * 0.55;
-      ctx.lineWidth = Math.max(2.5, radius * 0.07);
-      ctx.globalAlpha = 0.78 + 0.2 * Math.sin(time * 7.5 + node.x * 12);
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 1.26, time * 2.1, time * 2.1 + Math.PI * 1.4);
-      ctx.stroke();
-      ctx.globalAlpha = 0.4;
-      ctx.lineWidth = Math.max(2, radius * 0.05);
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 1.46, -time * 1.5, -time * 1.5 + Math.PI * 1.15);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 爆发冷却：己方菌球外圈一段慢慢补齐的暗环，没补齐就点不了爆发。
-    const cooling = node.burstCooldown ?? 0;
-    if (node.team === 'friendly' && cooling > 0 && (node.burst ?? 0) <= 0) {
-      const ready = 1 - Math.min(1, cooling / BURST_COOLDOWN);
-      ctx.save();
-      ctx.strokeStyle = 'rgba(12, 24, 32, 0.28)';
-      ctx.lineWidth = Math.max(1.8, radius * 0.085);
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 1.34, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 0.8;
-      ctx.strokeStyle = '#7fe3ff';
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 1.34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ready);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (tier >= 1) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(time * (node.team === 'friendly' ? 0.12 : -0.1));
-      ctx.beginPath();
-      ctx.arc(0, 0, radius * (tier >= 3 ? 1.17 : 1.1), 0.12, Math.PI * 1.88);
-      ctx.strokeStyle = `${color.light}${tier >= 3 ? '75' : '48'}`;
-      ctx.lineWidth = Math.max(1, radius * 0.026);
-      ctx.setLineDash([radius * (tier >= 3 ? 0.13 : 0.08), radius * 0.075]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      const orbitCount = [0, 3, 5, 8, 12][tier];
-      for (let i = 0; i < orbitCount; i += 1) {
-        const angle = i / orbitCount * Math.PI * 2;
-        const orbit = radius * (tier >= 3 ? 1.17 : 1.1);
-        ctx.beginPath();
-        ctx.arc(Math.cos(angle) * orbit, Math.sin(angle) * orbit, radius * (tier === 4 ? 0.043 : 0.035), 0, Math.PI * 2);
-        ctx.fillStyle = i % 3 === 0 ? color.light : color.core;
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    const inner = this.cachedGradient(`inner:${node.id}:${node.team}:${Math.round(radius)}:${burstReady ? 'burst-ready' : 'normal'}`, () => {
+    // 内层也做成浅色高光：浅色膜 + 浅色内芯，菌球才亮得起来。
+    const inner = this.cachedGradient(`inner:${node.id}:${node.team}:${Math.round(radius)}`, () => {
       const gradient = ctx.createRadialGradient(x - radius * 0.2, y - radius * 0.22, radius * 0.04, x, y, radius * 0.68);
-      gradient.addColorStop(0, `${burstReady ? color.dark : color.light}8a`);
-      gradient.addColorStop(1, '#090d16aa');
+      gradient.addColorStop(0, `${color.light}ee`);
+      gradient.addColorStop(1, `${color.core}55`);
       return gradient;
     });
     ctx.fillStyle = inner;
     ctx.beginPath();
     ctx.ellipse(x, y, radius * 0.64, radius * 0.59, Math.sin(node.x * 4) * 0.2, 0, Math.PI * 2);
     ctx.fill();
+
+    // 细胞核：偏心的小核 + 左上高光，让每只菌球都有“活着”的层次。
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.14, y + radius * 0.1, radius * 0.24, 0, Math.PI * 2);
+    ctx.fillStyle = `${color.core}dd`;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.19, y + radius * 0.05, radius * 0.09, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffffd9';
+    ctx.fill();
+    // 顶部一道弧形反光，浅色膜也有体积感。
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 0.66, Math.PI * 1.12, Math.PI * 1.72);
+    ctx.strokeStyle = '#ffffffb0';
+    ctx.lineWidth = Math.max(1.2, radius * 0.075);
+    ctx.lineCap = 'round';
+    ctx.stroke();
 
     for (let i = 0; i < 6 + tier * 2; i += 1) {
       const angle = time * (node.team === 'friendly' ? 0.32 : -0.27) + i * Math.PI * 2 / (6 + tier * 2) + node.y * 4;
@@ -830,9 +787,10 @@ export class Renderer {
       ctx.fill();
     }
 
-    ctx.fillStyle = '#f7fff5';
-    ctx.shadowColor = '#000000';
-    ctx.shadowBlur = 4;
+    // 浅色菌球上用深色数字 + 白色描边，比原来白字更清楚。
+    ctx.fillStyle = '#14372a';
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 5;
     ctx.font = `700 ${Math.max(14, radius * 0.62)}px Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

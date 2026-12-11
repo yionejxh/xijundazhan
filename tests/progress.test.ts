@@ -47,13 +47,16 @@ describe('存档数据校验', () => {
     expect(normalizeSave({ completed: [0, 0, 1, -2, 'x'] }).completed).toEqual([0, 1]);
     expect(normalizeSave({ unlocked: 2 }).completed).toEqual([0, 1]);
     expect(normalizeSave({ settings: { music: false } }).settings).toEqual({
-      sound: true, music: false, energyLabels: true, volume: 1, rookie: false, orientation: 'landscape',
+      sound: true, music: false, energyLabels: true, volume: 1, difficulty: 'standard', orientation: 'landscape',
     });
     // 数字开关默认开，显式关掉才会保留 false。
     expect(normalizeSave({ settings: { energyLabels: false } }).settings.energyLabels).toBe(false);
-    // 音量夹在 0~1，菜鸟模式与竖屏只有显式设置才生效。
-    expect(normalizeSave({ settings: { volume: 0.35, rookie: true, orientation: 'portrait' } }).settings)
-      .toMatchObject({ volume: 0.35, rookie: true, orientation: 'portrait' });
+    // 音量夹在 0~1，难度与竖屏只有显式设置才生效。
+    expect(normalizeSave({ settings: { volume: 0.35, difficulty: 'rookie', orientation: 'portrait' } }).settings)
+      .toMatchObject({ volume: 0.35, difficulty: 'rookie', orientation: 'portrait' });
+    // 旧存档只有 rookie 布尔值：开着的自动折算成普通档。
+    expect(normalizeSave({ settings: { rookie: true } }).settings.difficulty).toBe('normal');
+    expect(normalizeSave({ settings: { rookie: false } }).settings.difficulty).toBe('standard');
     expect(normalizeSave({ settings: { volume: 9, orientation: '乱写' } }).settings)
       .toMatchObject({ volume: 1, orientation: 'landscape' });
   });
@@ -68,14 +71,14 @@ describe('存档数据校验', () => {
 
 describe('进度只前进不后退', () => {
   it('旧用户镜像不会把已解锁的第二章冲回第一关', () => {
-    const current = normalizeSave({ unlocked: 20, completed: [0, 19], lastPlayed: 20, settings: { rookie: true } });
+    const current = normalizeSave({ unlocked: 20, completed: [0, 19], lastPlayed: 20, settings: { difficulty: 'normal' } });
     const stale = normalizeSave({ unlocked: 0, completed: [], lastPlayed: 0 });
     const merged = mergeProgress(current, stale);
     expect(merged.unlocked).toBe(20);
     expect(merged.completed).toEqual([0, 19]);
     expect(merged.lastPlayed).toBe(20);
     // 本机偏好不被旧镜像覆盖。
-    expect(merged.settings.rookie).toBe(true);
+    expect(merged.settings.difficulty).toBe('normal');
   });
 
   it('两份存档取通关并集，继续位置取更靠后的', () => {
@@ -111,7 +114,7 @@ describe('自动存档与绑定用户镜像', () => {
       unlocked: 20,
       completed: Array.from({ length: 20 }, (_, index) => index),
       lastPlayed: 20,
-      settings: { volume: 0.4, rookie: true },
+      settings: { volume: 0.4, difficulty: 'normal' },
     });
     persist(played);
 
@@ -120,6 +123,6 @@ describe('自动存档与绑定用户镜像', () => {
     expect(reloaded.lastPlayed).toBe(20);
     expect(reloaded.completed).toHaveLength(20);
     expect(reloaded.settings.volume).toBe(0.4);
-    expect(reloaded.settings.rookie).toBe(true);
+    expect(reloaded.settings.difficulty).toBe('normal');
   });
 });

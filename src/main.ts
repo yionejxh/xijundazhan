@@ -101,7 +101,7 @@ function applySettings(): void {
   audio.setMusicEnabled(data.settings.music);
   audio.setVolume(data.settings.volume);
   renderer.showEnergy = data.settings.energyLabels;
-  game.rookie = data.settings.rookie;
+  game.difficulty = data.settings.difficulty;
   setDisplayMode(data.settings.orientation);
   applyTheme();
   persist(data);
@@ -126,6 +126,8 @@ const screens = new Screens(levels, data, {
     data.lastPlayed = Math.max(data.lastPlayed, index);
     persist(data);
     game.load(levels[index]);
+    // 进场先冻结：等玩家做出第一个动作，敌我双方才一起动。
+    game.armStartGate();
     renderer.dragPoint = null;
     input.cancelGesture();
     tutorial.onLevelStart();
@@ -160,6 +162,8 @@ const ui = {
   timer: byId('timer'),
   stage: byId('stage-stamp'),
   tip: byId('drag-tip'),
+  burst: byId('burst-status'),
+  pause: byId<HTMLButtonElement>('pause'),
   settings: byId<HTMLButtonElement>('settings'),
   speed: byId<HTMLSelectElement>('speed'),
 };
@@ -183,9 +187,9 @@ function applyTheme(): void {
 
 // 这些文本每帧都会算，但绝大多数时候值没变：只在真的变了才碰 DOM，
 // 否则每帧都触发一次样式重算，画面会一顿一顿的。
-const hudCache = { level: '', status: '', timer: '', stage: '', tipHidden: false };
+const hudCache = { level: '', status: '', timer: '', stage: '', tipHidden: false, burst: '' };
 
-function setText(element: HTMLElement, key: 'level' | 'status' | 'timer' | 'stage', text: string): void {
+function setText(element: HTMLElement, key: 'level' | 'status' | 'timer' | 'stage' | 'burst', text: string): void {
   if (hudCache[key] === text) return;
   hudCache[key] = text;
   element.textContent = text;
@@ -200,7 +204,19 @@ function updateHud(): void {
     else if (node.team !== 'neutral') hostile += 1;
   }
   setText(ui.level, 'level', `${game.level.chapter} · 进程 ${game.level.process} · ${game.level.name}`);
-  setText(ui.status, 'status', `己方 ${friendly} · 敌方 ${hostile}`);
+  const statusText = game.awaitingStart ? '等待你的第一步'
+    : game.status === 'menu' ? '已暂停'
+      : `己方 ${friendly} · 敌方 ${hostile}`;
+  setText(ui.status, 'status', statusText);
+  // 爆发是阵营级的：这里显示己方距离下一次可用的秒数。
+  const burstReady = game.burstReadyIn('friendly');
+  setText(ui.burst, 'burst', burstReady > 0 ? `爆发 ${Math.ceil(burstReady)}s` : '爆发就绪');
+  const pauseLabel = game.status === 'menu' ? '继续' : '暂停';
+  if (ui.pause.textContent !== pauseLabel) {
+    ui.pause.textContent = pauseLabel;
+    ui.pause.setAttribute('aria-label', game.status === 'menu' ? '继续游戏' : '暂停游戏');
+    ui.pause.classList.toggle('paused', game.status === 'menu');
+  }
   const seconds = Math.floor(game.elapsed);
   setText(ui.timer, 'timer', `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`);
   setText(ui.stage, 'stage', `STAGE ${String(currentIndex + 1).padStart(3, '0')}`);
@@ -244,6 +260,18 @@ byId('restart').addEventListener('click', () => {
 ui.settings.addEventListener('click', () => {
   game.pause();
   screens.showSettings('resume');
+});
+// 暂停/继续：HUD 上的按钮，空格键也能按。
+function togglePause(): void {
+  if (game.status === 'running') game.pause();
+  else if (game.status === 'menu') game.resume();
+}
+ui.pause.addEventListener('click', togglePause);
+window.addEventListener('keydown', event => {
+  if (event.code !== 'Space' || screens.visible) return;
+  if (event.target instanceof HTMLElement && event.target.closest('button, input, select, textarea, a')) return;
+  event.preventDefault();
+  togglePause();
 });
 ui.speed.addEventListener('change', () => {
   game.speed = Number(ui.speed.value);

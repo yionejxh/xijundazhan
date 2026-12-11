@@ -7,7 +7,7 @@ import {
 } from './progress-db';
 import { campaignChapters } from './campaign';
 import { THEMES } from './theme';
-import { mergeInto } from './save-data';
+import { DIFFICULTY_LABEL, mergeInto } from './save-data';
 
 export type SettingsReturn = 'start' | 'resume';
 
@@ -99,14 +99,18 @@ export class Screens {
         <span id="settings-volume-value">${Math.round(settings.volume * 100)}%</span></div>`),
       row('能量数字', '关掉后靠数菌丝上的能量块读数', toggle('energyLabels', settings.energyLabels, '显示', '隐藏')),
       row('横竖屏', '手机竖屏时旋转成横屏显示', toggle('orientation', settings.orientation === 'landscape', '横屏', '竖屏', ' wide')),
-      row('菜鸟模式', '敌方开局能量、产能与出手节奏一起放缓', toggle('rookie', settings.rookie, '开启', '关闭')),
+      `<div class="settings-row">
+        <div class="settings-copy"><strong>难度</strong><span>普通 = 原来的菜鸟档；菜鸟比普通再宽松一档</span></div>
+        <div class="settings-segment">${(['standard', 'normal', 'rookie'] as const).map(value =>
+          `<button type="button" data-difficulty="${value}" class="${settings.difficulty === value ? 'on' : ''}">${DIFFICULTY_LABEL[value]}</button>`).join('')}</div>
+      </div>`,
       row('画面风格', '雪天为默认风格，重新打开仍回到雪天', toggle('theme', this.data.theme === 'snow', '雪天', '微观', ' wide')),
     ].join('');
     this.show(`<section class="screen settings-screen">
       <header class="screen-head">
         <button class="icon-button secondary" data-action="back" aria-label="返回">←</button>
         <div><p class="kicker">SETTINGS</p><h2>设置</h2></div>
-        <span class="count">${settings.rookie ? '菜鸟模式' : '标准难度'}</span>
+        <span class="count">${DIFFICULTY_LABEL[settings.difficulty]}难度</span>
       </header>
       <div class="settings-scroll">
         <div class="settings-panel">${rows}</div>
@@ -125,7 +129,7 @@ export class Screens {
       button.addEventListener('click', () => {
         const key = button.dataset.toggle;
         const current = this.data.settings;
-        if (key === 'sound' || key === 'music' || key === 'energyLabels' || key === 'rookie') {
+        if (key === 'sound' || key === 'music' || key === 'energyLabels') {
           current[key] = !current[key];
         } else if (key === 'orientation') {
           current.orientation = current.orientation === 'landscape' ? 'portrait' : 'landscape';
@@ -134,6 +138,16 @@ export class Screens {
         }
         this.callbacks.applySettings?.();
         this.showSettings(returnTo);
+      });
+    });
+    this.layer.querySelectorAll<HTMLButtonElement>('[data-difficulty]').forEach(button => {
+      button.addEventListener('click', () => {
+        const value = button.dataset.difficulty;
+        if (value === 'standard' || value === 'normal' || value === 'rookie') {
+          this.data.settings.difficulty = value;
+          this.callbacks.applySettings?.();
+          this.showSettings(returnTo);
+        }
       });
     });
     const volume = this.layer.querySelector<HTMLInputElement>('#settings-volume');
@@ -161,7 +175,7 @@ export class Screens {
       ['能量爆发', '双击自己的菌球：花 14 点能量，接下来 5 秒它出丝更快、输送更密；用过要等 60 秒冷却（菌球外圈的冷却环会慢慢补齐）。抢关键菌球时用，别在空地上浪费。'],
       ['连击奖励', '3 秒内连续占领两只不同的菌球算连击，连击越高，全体己方菌球分到的奖励能量越多。同一只菌球反复易手不算。敌方同样会打连击、也会开爆发。'],
       ['能量数字', '菌丝管身上的数字就是它存着的能量，一颗能量块 = 1 点，数块也能读。主页「设置」里可以隐藏数字。'],
-      ['菜鸟模式', '刚上手可在主页「设置」里开启：敌方开局能量、产能与出手节奏都会放缓，通关后再关掉挑战标准难度。'],
+      ['难度', '设置里可选三档：标准是原版难度；普通沿用旧「菜鸟模式」参数；菜鸟在普通基础上再放缓敌方开局能量、产能与出手节奏。'],
       ['对撞与撤退', '两条菌丝相向生长会撞在一起互相消耗，接触点会随双方能量推来推去。切哪条只收哪条：想抽身就切掉正在对撞的那一条，其他菌丝照常输送和对峙。'],
       ['菌核', '深色菌核无法穿透，菌丝必须绕路。'],
       ['闭合领地', '三条己方菌丝首尾相接围成闭环后，圈内敌方菌球会被持续抽走能量，分给闭环上的菌球。'],

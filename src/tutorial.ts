@@ -127,7 +127,7 @@ export const TUTORIAL_TOPICS: TutorialTopic[] = [
     'personality', '病毒性格', 60,
     (game, levelIndex) => levelIndex >= 3 && hostileNodes(game).length >= 2,
     '病毒也有性格',
-    '右上角徽章：攻=猛冲，守=囤兵，机=捡漏，仇=记仇。它们也会攒连击、开爆发——爆发各自等冷却，时机随性格不同：攻的早、守的晚。攻的要早切，守的先围，仇的别反复惹。',
+    '右上角徽章：攻=猛冲，守=囤兵，机=捡漏，仇=记仇。它们也会攒连击、开爆发——同一个阵营 60 秒只能爆一次，时机随性格不同：攻的早、守的晚。攻的要早切，守的先围，仇的别反复惹。',
   ),
   note(
     'shield', '护膜', 58,
@@ -151,7 +151,7 @@ export const TUTORIAL_TOPICS: TutorialTopic[] = [
     'burst', '能量爆发', 66,
     (game, levelIndex) => levelIndex >= 1 && friendlyNodes(game).length > 0,
     '双击菌球可以爆发',
-    '双击自己的菌球：花 14 点能量，接下来 5 秒它出手更快、菌丝长得更快。用过要等 60 秒冷却（菌球外圈的环会慢慢补齐），抢关键菌球时留着用。',
+    '双击自己的菌球：花 14 点能量，接下来 5 秒它出手更快、菌丝长得更快。爆发是整个阵营共享的，60 秒只能爆一次，倒计时在顶部「爆发」标签里，抢关键菌球时留着用。',
     { nodeId: 'c0' },
   ),
   note(

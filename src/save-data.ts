@@ -1,5 +1,23 @@
 import { normalizeTheme, type ThemeId } from './theme';
 
+/**
+ * 难度档位：
+ * standard = 原版难度；
+ * normal   = 原来的「菜鸟模式」参数（敌方更慢、出手更少）；
+ * rookie   = 新的菜鸟，在普通基础上再放宽一档。
+ */
+export type Difficulty = 'standard' | 'normal' | 'rookie';
+
+export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
+  standard: '标准', normal: '普通', rookie: '菜鸟',
+};
+
+export function normalizeDifficulty(value: unknown, legacyRookie?: unknown): Difficulty {
+  if (value === 'standard' || value === 'normal' || value === 'rookie') return value;
+  // 旧存档只有布尔值：原来开着的「菜鸟模式」正好就是现在的普通档。
+  return legacyRookie === true ? 'normal' : 'standard';
+}
+
 export interface Settings {
   sound: boolean;
   music: boolean;
@@ -7,8 +25,8 @@ export interface Settings {
   energyLabels: boolean;
   /** 总音量 0~1，音乐与音效按同一比例缩放。 */
   volume: number;
-  /** 菜鸟模式：放缓敌方开局能量、产能与出手节奏，默认关（保持原难度）。 */
-  rookie: boolean;
+  /** 难度档位，默认标准（保持原难度）。 */
+  difficulty: Difficulty;
   /** 移动端虚拟显示方向，默认横屏。 */
   orientation: 'landscape' | 'portrait';
 }
@@ -29,7 +47,7 @@ export const DEFAULT_SAVE: SaveData = {
   completed: [],
   lastPlayed: 0,
   settings: {
-    sound: true, music: true, energyLabels: true, volume: 1, rookie: false, orientation: 'landscape',
+    sound: true, music: true, energyLabels: true, volume: 1, difficulty: 'standard', orientation: 'landscape',
   },
   theme: 'snow',
   tutorialSeen: [],
@@ -56,8 +74,11 @@ export function normalizeSave(parsed: unknown): SaveData {
       energyLabels: source.settings?.energyLabels !== false,
       volume: typeof source.settings?.volume === 'number' && Number.isFinite(source.settings.volume)
         ? Math.max(0, Math.min(1, source.settings.volume)) : 1,
-      // 缺省保持原难度，只有显式开启才降难。
-      rookie: source.settings?.rookie === true,
+      // 缺省保持原难度；旧存档的 rookie=true 自动折算成普通档。
+      difficulty: normalizeDifficulty(
+        source.settings?.difficulty,
+        (source.settings as { rookie?: unknown } | undefined)?.rookie,
+      ),
       orientation: source.settings?.orientation === 'portrait' ? 'portrait' : 'landscape',
     },
     theme: normalizeTheme(source.theme),

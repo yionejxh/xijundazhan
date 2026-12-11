@@ -79,7 +79,8 @@ describe('被压制的菌球产能降档', () => {
 
   it('被敌方连接、又没有增援时，能量净损耗大于自身恢复', () => {
     // 5 秒里只挨打：产能被压到近乎停摆，能量必须持续往下掉。
-    expect(drain(false)).toBeGreaterThan(6);
+    // 输出频率整体下调后损耗变缓，但方向仍是净流出。
+    expect(drain(false)).toBeGreaterThan(4);
   });
 
   it('有同阵营增援时，损耗明显更小', () => {

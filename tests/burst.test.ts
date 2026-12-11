@@ -70,18 +70,18 @@ describe('能量爆发', () => {
     const game = new Game(makeLevel());
     const source = game.nodeById('a')!;
     expect(game.burst('a')).toBe(true);
-    expect(game.burstCooldown('a')).toBe(BURST_COOLDOWN);
+    expect(game.burstReadyIn('friendly')).toBe(BURST_COOLDOWN);
 
     // 5 秒加速窗口结束，但冷却还远没走完：仍然点不了。
     run(game, BURST_TIME + 1);
     source.strength = 200;
-    expect(game.burstCooldown('a')).toBeGreaterThan(0);
+    expect(game.burstReadyIn('friendly')).toBeGreaterThan(0);
     expect(game.burst('a')).toBe(false);
 
     // 冷却走完后恢复可用。
     run(game, BURST_COOLDOWN);
     source.strength = 200;
-    expect(game.burstCooldown('a')).toBe(0);
+    expect(game.burstReadyIn('friendly')).toBe(0);
     expect(game.burst('a')).toBe(true);
   });
 });
@@ -199,7 +199,7 @@ describe('敌方也会爆发与连击', () => {
     let bursted = false;
     for (let frame = 0; frame < 60 * 25 && game.status === 'running'; frame += 1) {
       game.update(1 / 60);
-      if ((game.nodeById('b')!.burstCooldown ?? 0) > 0) {
+      if (game.burstReadyIn('enemy') > 0) {
         bursted = true;
         break;
       }

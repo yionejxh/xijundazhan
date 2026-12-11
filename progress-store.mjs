@@ -34,7 +34,10 @@ function sanitizeSave(input) {
       // 与前端 normalizeSave 保持一致，别把新版设置项在写库时丢掉。
       volume: typeof settings.volume === 'number' && Number.isFinite(settings.volume)
         ? Math.min(1, Math.max(0, settings.volume)) : 1,
-      rookie: settings.rookie === true,
+      // 难度：旧客户端的 rookie 布尔值折算成普通档。
+      difficulty: settings.difficulty === 'rookie' || settings.difficulty === 'normal'
+        ? settings.difficulty
+        : settings.difficulty === 'standard' ? 'standard' : settings.rookie === true ? 'normal' : 'standard',
       orientation: settings.orientation === 'portrait' ? 'portrait' : 'landscape',
     },
     theme,

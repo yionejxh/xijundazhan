@@ -1,16 +1,24 @@
 import type {
   CoreSeed, GameNode, GameStatus, LevelDefinition, Personality, Point, SoundName, Team, Unit,
 } from './types';
+import type { Difficulty } from './save-data';
 import { pointInTriangle, segmentDistance, segmentHitsCore } from './geometry';
 import { tentaclePoint } from './tentacle-path';
 
 /** 划线判定半径：大致等于菌丝在屏幕上的描边半径，只有真擦到才算切中。 */
 const CUT_REACH = 0.0135;
 
+/** 对撞推进的节拍：每 0.42 秒结算一次「谁把谁顶回去」。 */
+const CLASH_TICK = 0.42;
+/** 每一拍双方各付出的一点对撞消耗：僵持不是免费的，能量见底才会松口。 */
+const CLASH_FRICTION = 1.25;
+/** 同阵营直连的产能加成：比各自单独时快约 10%。 */
+const LINK_BONUS = 0.9;
+
 /** 能量爆发：双击菌球先付这些能量，换一段出丝与输送的加速窗口。 */
 export const BURST_COST = 14;
 export const BURST_TIME = 5;
-/** 爆发用过之后要等这么久才能再点：敌我都一样，不能靠连连点穿场。 */
+/** 爆发是阵营级的：同一阵营 60 秒内只能有一只菌球爆发。 */
 export const BURST_COOLDOWN = 60;
 /** 两次占领间隔在这个秒数内、且不是同一只菌球，才算一次连击。 */
 export const COMBO_WINDOW = 3;
@@ -36,8 +44,7 @@ export interface Tentacle {
   cutRetraction?: boolean;
   retractStartLength?: number;
   retractVisualLength?: number;
-  pulse: number;
-}
+  pulse: number;}
 
 export interface TentacleHit {
   tentacle: Tentacle;
@@ -97,8 +104,11 @@ export class Game {
   territories: Territory[] = [];
   status: GameStatus = 'menu';
   speed = 1;
-  /** 菜鸟模式：由主页设置写入，放缓敌方开局能量、产能与出手节奏；默认关闭。 */
-  rookie = false;
+  /**
+   * 难度档位（由主页设置写入）：
+   * standard 原版；normal 原「菜鸟模式」参数；rookie 在普通基础上再放宽一档。
+   */
+  difficulty: Difficulty = 'standard';
   /** 画布宽高比，由渲染循环写入，用于把归一化坐标换算成屏幕上的真实距离。 */
   aspect = 1;
   selected: string | null = null;
@@ -120,6 +130,11 @@ export class Game {
   onSound?: (name: SoundName) => void;
 
   private readonly aiTimers = new Map<string, number>();
+  /** 每个阵营共享的爆发冷却结束时刻：同阵营 60 秒只能爆一次。 */
+  private readonly burstReadyAt = new Map<Team, number>();
+  /** 进场后是否冻结：由界面在开战时打开，等玩家的第一个动作再放行。 */
+  awaitingStart = false;
+  private startGate = false;
   private unitId = 0;
   private territoryTimer = 0;
   private territoryDrain = 0;
@@ -164,6 +179,8 @@ export class Game {
     this.selected = null;
     this.elapsed = 0;
     this.aiTimers.clear();
+    this.burstReadyAt.clear();
+    this.awaitingStart = this.startGate;
     this.unitId = 0;
     this.territoryTimer = 0;
     this.territoryDrain = 0;
@@ -223,13 +240,22 @@ export class Game {
     const chapter = this.campaignChapter;
     if (chapter <= 1) return 0;
     const scale = Math.min(0.5, (chapter - 1) * 0.07);
-    return this.rookie ? scale * 0.5 : scale;
+    return scale * this.ease.pressure;
+  }
+
+  /** 三档难度的放宽系数：普通沿用原菜鸟参数，菜鸟在它基础上再松一档。 */
+  private get ease(): { production: number; cadence: number; pressure: number; output: number } {
+    switch (this.difficulty) {
+      case 'rookie': return { production: 1.62, cadence: 1.9, pressure: 0.15, output: 0.82 };
+      case 'normal': return { production: 1.3, cadence: 1.5, pressure: 0.5, output: 1 };
+      default: return { production: 1, cadence: 1, pressure: 1, output: 1 };
+    }
   }
 
   private productionInterval(team: Team): number {
     const base = team === 'neutral'
       ? this.level.mechanic === 'singularity' ? 1.4 : this.level.mechanic === 'spores' ? 3 : 2.4
-      : team === 'friendly' ? 1.15 : 1.25 * (1 - this.pressureScale * 0.2) * (this.rookie ? 1.3 : 1);
+      : team === 'friendly' ? 1.15 : 1.25 * (1 - this.pressureScale * 0.2) * this.ease.production;
     return this.level.mechanic === 'surge' ? base * 0.68 : base;
   }
 
@@ -242,6 +268,16 @@ export class Game {
       hostile = true;
     }
     return hostile;
+  }
+
+  /** 是否与同阵营菌球直接相连：直连时养分互通，产能会快一点点。 */
+  private linkedToAlly(node: GameNode): boolean {
+    return this.tentacles.some(link => link.state === 'connected'
+      && link.team === node.team
+      && (link.from === node.id || link.to === node.id)
+      && (link.from === node.id
+        ? this.nodeById(link.to)?.team === node.team
+        : this.nodeById(link.from)?.team === node.team));
   }
 
   // 原版等级阈值：升级 15/40/80/120/160，降级 5/30/60/100/140，避免边界反复跳级。
@@ -273,34 +309,50 @@ export class Game {
 
   /**
    * 能量爆发：双击菌球先付 14 点能量，换 5 秒「出丝更快、输送更密」。
-   * 敌我共用同一套规则，只是玩家用双击触发、AI 由性格决定。
-   * 爆发期间不能再点，爆发结束后还要等 60 秒冷却。
+   * 爆发是阵营级的：同一阵营 60 秒内只能爆一次，双击不会再带着整片友军一起爆。
    */
   burst(nodeId: string): boolean {
     if (!this.canBurst(nodeId)) return false;
     const node = this.nodeById(nodeId)!;
     node.strength -= BURST_COST;
     node.burst = BURST_TIME;
-    node.burstCooldown = BURST_COOLDOWN;
+    this.burstReadyAt.set(node.team, this.elapsed + BURST_COOLDOWN);
     node.pulse = 1;
+    this.beginPlay();
     this.onSound?.('send');
     return true;
   }
 
-  /** Whether this cell can start a burst right now; shared by input and rendering. */
+  /** 这个菌球所在阵营现在能不能爆：阵营冷却 + 自身能量，缺一不可。 */
   canBurst(nodeId: string): boolean {
     const node = this.nodeById(nodeId);
-    return this.status === 'running'
-      && !!node
-      && node.team !== 'neutral'
-      && node.strength >= BURST_COST + 4
-      && (node.burst ?? 0) <= 0.2
-      && (node.burstCooldown ?? 0) <= 0;
+    if (this.status !== 'running' || !node || node.team === 'neutral') return false;
+    if ((node.burst ?? 0) > 0.2) return false;
+    if (this.burstReadyIn(node.team) > 0) return false;
+    return node.strength >= BURST_COST + 4;
   }
 
-  /** 冷却还剩几秒（0 表示随时能点），给界面画冷却环用。 */
-  burstCooldown(nodeId: string): number {
-    return Math.max(0, this.nodeById(nodeId)?.burstCooldown ?? 0);
+  /** 该阵营的爆发冷却还剩几秒（0 表示随时能点），HUD 与输入层共用。 */
+  burstReadyIn(team: Team): number {
+    return Math.max(0, (this.burstReadyAt.get(team) ?? 0) - this.elapsed);
+  }
+
+  /** 兼容旧调用：不带参数时看己方的冷却。 */
+  burstCooldown(team: Team = 'friendly'): number {
+    return this.burstReadyIn(team);
+  }
+
+  /** 界面进入关卡时调用：先冻结战场，等玩家第一步再放行。 */
+  armStartGate(): void {
+    this.startGate = true;
+    this.awaitingStart = true;
+  }
+
+  /** 玩家的第一个动作会解冻战场；在此之前双方都不许动。 */
+  beginPlay(): void {
+    if (!this.awaitingStart) return;
+    this.awaitingStart = false;
+    this.elapsed = 0;
   }
 
   /** 两个菌球之间是否被菌核挡住，挡住就不能直接连线，只能绕路。 */
@@ -319,7 +371,13 @@ export class Game {
     const room = Math.max(0, node.capacity - node.strength);
     const stored = Math.min(room, amount);
     node.strength += stored;
-    if (amount > stored) this.dispatchEnergy(node, amount - stored);
+    const rest = amount - stored;
+    if (rest <= 0) return;
+    // 满仓时的溢出：有出线就转给友军，没有出线就先记在菌球账上，
+    // 等腾出空间再补回来。否则触手缩回的能量会在满仓时凭空消失。
+    const routes = this.tentacles.filter(link => link.from === node.id && link.team === node.team && link.state === 'connected');
+    if (routes.length > 0) this.dispatchEnergy(node, rest);
+    else node.reserve = (node.reserve ?? 0) + rest;
   }
 
   private dispatchEnergy(node: GameNode, amount: number): void {
@@ -402,7 +460,10 @@ export class Game {
     const target = this.nodeById(toId)!;
     const launched = this.launchTentacle(source, target);
     // 只有玩家自己的操作才清空选择；AI 出手绝不能打断玩家正在进行的连线。
-    if (launched) this.selected = null;
+    if (launched) {
+      this.selected = null;
+      this.beginPlay();
+    }
     return launched;
   }
 
@@ -414,9 +475,11 @@ export class Game {
     if (!this.canExtend(source, target)) return false;
     const same = this.tentacles.find(link => link.from === source.id && link.to === target.id && this.isActiveLink(link));
     if (same) return true;
-    if (source.team === target.team) {
-      const reverse = this.tentacles.filter(link => this.isActiveLink(link) && link.from === target.id && link.to === source.id);
-      for (const link of reverse) this.retractTentacle(link);
+    // 同阵营已经有一条反向连线时直接沿用，不再把对方那条缩回去：
+    // 每只菌球的动作只作用在自己身上，不能替别人收线。
+    if (source.team === target.team
+      && this.tentacles.some(link => this.isActiveLink(link) && link.from === target.id && link.to === source.id)) {
+      return true;
     }
     this.tentacles.push({
       id: ++this.unitId,
@@ -444,9 +507,11 @@ export class Game {
     if (!target || !source || target.id === source.id || source.team !== tentacle.team) return false;
     if (this.blocksLine(source, target)) return false;
     if (this.usedTentacles(source.id) > this.maxTentacles(source)) return false;
-    if (source.team === target.team) {
-      const reverse = this.tentacles.filter(link => link !== tentacle && this.isActiveLink(link) && link.from === toId && link.to === tentacle.from);
-      for (const link of reverse) this.retractTentacle(link);
+    // 目标已经有一条反向连线：这条旧线自己收回即可，不动对方那只菌球。
+    if (source.team === target.team
+      && this.tentacles.some(link => link !== tentacle && this.isActiveLink(link) && link.from === toId && link.to === tentacle.from)) {
+      this.retractTentacle(tentacle);
+      return true;
     }
     // 旧路径先缩回去（能量按回缩进度退给菌球），新的再从菌球长出来。
     // 以前这里直接改 tentacle.to，下一帧线头就跳到另一只菌球上了。
@@ -550,6 +615,7 @@ export class Game {
   cutAlong(from: Point, to: Point): boolean {
     const hits = this.cutHits(from, to, CUT_REACH * Math.min(1, this.aspect) * this.cutSlack);
     for (const hit of hits) this.cutTentacle(hit.tentacle.id, hit.fraction);
+    if (hits.length > 0) this.beginPlay();
     return hits.length > 0;
   }
 
@@ -566,6 +632,11 @@ export class Game {
   update(delta: number): void {
     if (this.status !== 'running') return;
     delta *= this.speed;
+    if (this.awaitingStart) {
+      // 等玩家完成第一个动作：只保留呼吸动画，时间、产能、AI 全部停住。
+      for (const node of this.nodes) node.pulse = Math.max(0, node.pulse - delta * 1.6);
+      return;
+    }
     this.elapsed += delta;
     if (this.comboTimer > 0) {
       this.comboTimer = Math.max(0, this.comboTimer - delta);
@@ -578,14 +649,21 @@ export class Game {
     for (const node of this.nodes) {
       node.pulse = Math.max(0, node.pulse - delta * 1.6);
       if (node.burst) node.burst = Math.max(0, node.burst - delta);
-      if (node.burstCooldown) node.burstCooldown = Math.max(0, node.burstCooldown - delta);
       this.updateNodeTier(node);
+      // 先把满仓时存下的溢出补回本体，再继续产能结算。
+      if ((node.reserve ?? 0) > 0 && node.strength < node.capacity) {
+        const take = Math.min(node.reserve ?? 0, node.capacity - node.strength);
+        node.strength += take;
+        node.reserve = (node.reserve ?? 0) - take;
+      }
       const neutralCanGrow = node.team === 'neutral'
         && (this.level.mechanic === 'spores' || this.level.mechanic === 'singularity' && node.core);
       if (node.team === 'neutral' && !neutralCanGrow) continue;
       // 被敌方菌丝直接压着、又没有同阵营增援时，自身产能几乎停摆：
       // 否则一边挨输送一边自己回血，双方永远在原地拉锯，谁也打不下来。
-      const interval = this.isSuppressed(node) ? node.productionInterval * 3.4 : node.productionInterval;
+      let interval = this.isSuppressed(node) ? node.productionInterval * 3.4 : node.productionInterval;
+      // 与同阵营菌球直连时养分互通，产能比各自单独时略快一点。
+      if (node.team === 'friendly' && this.linkedToAlly(node)) interval *= LINK_BONUS;
       node.productionTimer = Math.min(node.productionTimer + delta, interval);
       while (node.productionTimer >= interval) {
         node.productionTimer -= interval;
@@ -632,6 +710,7 @@ export class Game {
         if (tentacle.cutProgress >= 1) tentacle.length = 0;
         continue;
       } else if (tentacle.state === 'clashing') {
+        // 一对菌丝只由编号小的一侧结算，另一侧跟着更新显示。
         if (tentacle.id > (tentacle.clashWith ?? 0)) continue;
         const opponent = this.tentacles.find(item => item.id === tentacle.clashWith);
         const otherSource = opponent && this.nodeById(opponent.from);
@@ -641,57 +720,82 @@ export class Game {
           tentacle.state = 'extending';
           continue;
         }
+        const reqA = Math.max(0.001, tentacle.requiredLength);
+        const reqB = Math.max(0.001, opponent.requiredLength);
+        // 第一次接触：在两条菌丝的重叠区中点相遇，越过接触点的部分退回各自菌球。
+        if (tentacle.clashAnchor === undefined) {
+          const shownA = Math.min(1, tentacle.length / reqA);
+          const shownB = Math.min(1, opponent.length / reqB);
+          const meeting = Math.max(0, Math.min(1, (shownA + (1 - shownB)) / 2));
+          tentacle.clashAnchor = meeting;
+          this.moveTentacleLength(tentacle, source, meeting * reqA);
+          this.moveTentacleLength(opponent, otherSource, (1 - meeting) * reqB);
+        }
+        let contact = tentacle.clashAnchor ?? 0.5;
         tentacle.clashTimer += delta;
-        // 接触点按双方能量缓慢移动：谁能量多，谁的尖端就把对方顶回去。
-        // 每帧限速，所以看到的是「顶着走」，而不是一帧缩掉半截。
-        const power = source.strength + 1;
-        const rival = otherSource.strength + 1;
-        const frontierTarget = Math.max(0.12, Math.min(0.88, power / (power + rival)));
-        const frontierStep = 0.55 * delta;
-        let frontier = tentacle.clashAnchor ?? tentacle.displayFraction ?? 0.5;
-        frontier += Math.max(-frontierStep, Math.min(frontierStep, frontierTarget - frontier));
-        const swing = Math.sin(this.elapsed * 2.4 + tentacle.id * 0.7) * 0.006;
-        tentacle.clashAnchor = frontier;
-        tentacle.displayFraction = Math.max(0.04, Math.min(0.96, frontier + swing));
-        const rivalTarget = 1 - frontier;
-        const rivalNow = opponent.displayFraction ?? 0.5;
-        const rivalStep = 1.5 * delta;
-        opponent.displayFraction = Math.max(0.04, Math.min(0.96,
-          rivalNow + Math.max(-rivalStep, Math.min(rivalStep, rivalTarget - rivalNow))));
-        while (tentacle.clashTimer >= 0.42) {
-          tentacle.clashTimer -= 0.42;
-          source.strength = Math.max(0, source.strength - 1);
-          otherSource.strength = Math.max(0, otherSource.strength - 1);
-          source.pulse = 0.7;
-          otherSource.pulse = 0.7;
-          this.units.push({
-            id: ++this.unitId, from: source.id, to: target.id, team: tentacle.team, strength: 1,
-            x: source.x, y: source.y, progress: 0, routeId: tentacle.id,
-            routeEnd: tentacle.displayFraction ?? 0.5, visualOnly: true,
-          });
-          this.units.push({
-            id: ++this.unitId, from: otherSource.id, to: source.id, team: opponent.team, strength: 1,
-            x: otherSource.x, y: otherSource.y, progress: 0, routeId: opponent.id,
-            routeEnd: opponent.displayFraction ?? 0.5, visualOnly: true,
-          });
-          if (source.strength <= 0 || otherSource.strength <= 0) {
-            // 败方缩回，胜方从露出的长度继续长：先落回真实长度，免得瞬间弹回满格。
+        while (tentacle.clashTimer >= CLASH_TICK) {
+          tentacle.clashTimer -= CLASH_TICK;
+          // 对撞本身要耗能量，双方都在为僵持付出代价。
+          source.strength = Math.max(0, source.strength - CLASH_FRICTION);
+          otherSource.strength = Math.max(0, otherSource.strength - CLASH_FRICTION);
+          const power = source.strength + 1;
+          const rival = otherSource.strength + 1;
+          const target = Math.max(0.02, Math.min(0.98, power / (power + rival)));
+          const step = 0.55 * CLASH_TICK;
+          const next = contact + Math.max(-step, Math.min(step, target - contact));
+          // 往前顶要付能量，往后缩会退能量：付不起就停在原地，不会凭空推进。
+          const paidA = this.moveTentacleLength(tentacle, source, next * reqA);
+          const paidB = this.moveTentacleLength(opponent, otherSource, (1 - next) * reqB);
+          if (!paidA && !paidB) break;
+          contact = Math.max(0, Math.min(1, tentacle.length / reqA));
+          tentacle.clashAnchor = contact;
+          source.pulse = 0.55;
+          otherSource.pulse = 0.55;
+          if (tentacle.length <= 0.01 || opponent.length <= 0.01) {
+            // 一侧被顶到根部：它收线（长度已按比例退成能量），另一侧继续往前长。
+            const loser = tentacle.length <= 0.01 ? tentacle : opponent;
+            const winner = loser === tentacle ? opponent : tentacle;
             this.settleClash(tentacle);
             this.settleClash(opponent);
-            if (source.strength <= 0) this.retractTentacle(tentacle);
-            else tentacle.state = 'extending';
-            if (otherSource.strength <= 0) this.retractTentacle(opponent);
-            else opponent.state = 'extending';
+            this.retractTentacle(loser);
+            winner.state = 'extending';
+            break;
+          }
+          if (tentacle.length >= reqA - 0.3 && opponent.length >= reqB - 0.3) {
+            // 双方都顶到对方菌球：能量高的一侧直接接上，另一侧退回去。
+            const winner = power >= rival ? tentacle : opponent;
+            const loser = winner === tentacle ? opponent : tentacle;
+            const winnerSource = winner === tentacle ? source : otherSource;
+            this.settleClash(tentacle);
+            this.settleClash(opponent);
+            if (winnerSource.strength >= 4) {
+              this.retractTentacle(loser);
+              winner.state = 'connected';
+              winner.sendTimer = 0.5;
+              winner.pulse = 1;
+            } else {
+              winner.state = 'extending';
+              loser.state = 'extending';
+            }
             break;
           }
         }
+        tentacle.displayFraction = Math.max(0.02, Math.min(0.98, tentacle.length / reqA));
+        opponent.displayFraction = Math.max(0.02, Math.min(0.98, opponent.length / reqB));
         continue;
       }
       if (tentacle.state !== 'connected') continue;
       tentacle.sendTimer += delta;
-      const rate = Math.min(10, 1.25 + source.strength / 22) * ((source.burst ?? 0) > 0 ? 1.8 : 1);
-      while (tentacle.sendTimer >= 1 / rate && source.strength >= 1) {
-        tentacle.sendTimer -= 1 / rate;
+      // 输出频率随能量平缓上升：再富的菌球也只比普通菌球快一点，不做成喷泉。
+      const rate = (1.3 + Math.min(1, source.strength * 0.014))
+        * ((source.burst ?? 0) > 0 ? 1.8 : 1)
+        * (source.team === 'friendly' ? 1 : this.ease.output);
+      // 输出强度跟着存粮走：只剩几格时只肯慢慢送，攒起来才会全速输出。
+      // 这样低能量菌球不会被“刚产出就抽干”，而是边打边慢慢长大。
+      const throttle = Math.min(1, Math.max(0.18, source.strength / 18));
+      const interval = 1 / (rate * throttle);
+      while (tentacle.sendTimer >= interval && source.strength > 2) {
+        tentacle.sendTimer -= interval;
         source.strength -= 1;
         const target = this.nodeById(tentacle.to);
         if (!target) break;
@@ -984,18 +1088,31 @@ export class Game {
   }
 
   /**
-   * 对撞收场：把「露出的长度」落回真实长度（多出来的能量退给菌球），
-   * 这样胜方从半截继续长、败方从半截继续缩，不会一帧弹回满格。
+   * 把触手长度调到目标值：往前伸要花菌球的能量，往回收则把这段能量退回菌球。
+   * 返回是否真的调到了目标（能量不够时只走一部分，绝不会凭空长出菌丝）。
+   */
+  private moveTentacleLength(link: Tentacle, host: GameNode, target: number): boolean {
+    const want = Math.max(0, target);
+    const diff = want - link.length;
+    if (diff > 0.0001) {
+      const pay = Math.min(diff, host.strength);
+      if (pay <= 0.0001) return false;
+      host.strength -= pay;
+      link.length += pay;
+      return pay >= diff - 0.0001;
+    }
+    if (diff < -0.0001) {
+      link.length += diff;
+      this.receiveEnergy(host, -diff);
+    }
+    return true;
+  }
+
+  /**
+   * 对撞收场：只清掉对撞标记。长度本身就是真实投入的能量，
+   * 缩回时会按长度退回菌球，所以这里不能再额外结算，否则能量会凭空变多。
    */
   private settleClash(link: Tentacle): void {
-    const shown = link.displayFraction ?? Math.min(1, link.length / Math.max(0.001, link.requiredLength));
-    const kept = Math.max(0, Math.min(link.length, shown * link.requiredLength));
-    const excess = link.length - kept;
-    if (excess > 0.001) {
-      const host = this.nodeById(link.from);
-      if (host) this.receiveEnergy(host, excess);
-    }
-    link.length = kept;
     link.displayFraction = undefined;
     link.clashAnchor = undefined;
     link.clashWith = undefined;
@@ -1028,7 +1145,7 @@ export class Game {
       const pace = source.personality === 'aggressive' ? 0.72
         : source.personality === 'guardian' ? 1.12
           : source.personality === 'vengeful' ? 0.86 : 0.92;
-      const cadence = cadenceBase * pace * (1 - this.pressureScale * 0.15) * (this.rookie ? 1.5 : 1);
+      const cadence = cadenceBase * pace * (1 - this.pressureScale * 0.15) * this.ease.cadence;
       this.aiTimers.set(source.id, cadence + (seed % 5) * 0.11);
       this.thinkEnemy(source);
     }
@@ -1197,7 +1314,7 @@ export class Game {
     const rule = AI_BURST[persona];
     // 开局先安静发育：再急的性格也要等够时间，避免一上来就连爆。
     if (this.elapsed < rule.after) return false;
-    if ((source.burst ?? 0) > 0 || (source.burstCooldown ?? 0) > 0) return false;
+    if ((source.burst ?? 0) > 0 || this.burstReadyIn(source.team) > 0) return false;
     if (source.strength < BURST_COST + rule.need) return false;
     switch (persona) {
       case 'aggressive':

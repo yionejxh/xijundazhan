@@ -44,7 +44,7 @@ export class Input {
     const width = this.renderer.width;
     const height = this.renderer.height;
     if (width <= 1 || height <= 1) return this.game.nodeAt(point.x, point.y);
-    const reach = Math.min(width, height) * 0.07 + Input.PICK_PADDING;
+    const reach = Math.min(width, height) * 0.082 + Input.PICK_PADDING;
     let best: GameNode | undefined;
     let bestDistance = Infinity;
     for (const node of this.game.nodes) {
