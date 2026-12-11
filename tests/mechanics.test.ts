@@ -129,7 +129,7 @@ describe('敌方 AI 独立思维', () => {
     expect(enemyLinks.length).toBeGreaterThan(0);
   });
 
-  it('攻击型对撞时顶着不撤，能量见底才松口', () => {
+  it('能量悬殊时直接顶穿对面，不会没完没了地拉锯', () => {
     const game = new Game({
       ...level,
       id: 'stage-02',
@@ -150,12 +150,13 @@ describe('敌方 AI 独立思维', () => {
     const enemyLink = game.tentacles.find(link => link.id === 900)!;
     expect(enemyLink.state).toBe('clashing');
 
-    // 4 秒内友方能量远超敌方，敌方仍然顶住，不会一碰面就撤退。
-    for (let step = 0; step < 240; step += 1) game.update(1 / 60);
-    expect(enemyLink.state).toBe('clashing');
-
-    // 能量被耗到见底之后才放弃这一条。
-    for (let step = 0; step < 900; step += 1) game.update(1 / 60);
+    // 160 对 20：友方应该打穿接上，而不是僵在原地互相缩。
+    let connected = false;
+    for (let step = 0; step < 300; step += 1) {
+      game.update(1 / 60);
+      if (playerLink.state === 'connected') connected = true;
+    }
+    expect(connected).toBe(true);
     expect(enemyLink.state).not.toBe('clashing');
   });
 });

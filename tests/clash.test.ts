@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game } from '../src/game';
-import type { LevelDefinition, Team } from '../src/types';
+import type { LevelDefinition, Team, Tentacle } from '../src/types';
 
 function level(nodes: LevelDefinition['nodes']): LevelDefinition {
   return {
@@ -14,6 +14,10 @@ const launch = (game: Game, from: string, to: string): void => {
     .launchTentacle(game.nodeById(from), game.nodeById(to));
 };
 
+const think = (game: Game, id: string): void => {
+  (game as unknown as { thinkEnemy: (node: unknown) => void }).thinkEnemy(game.nodeById(id));
+};
+
 const settle = (game: Game, seconds: number): void => {
   for (let i = 0; i < Math.round(seconds * 60); i += 1) game.update(1 / 60);
 };
@@ -22,6 +26,29 @@ const shown = (link: { state: string; displayFraction?: number; length: number; 
   if (link.state === 'connected') return 1;
   if (link.state === 'clashing') return link.displayFraction ?? 0.5;
   return link.length / link.requiredLength;
+};
+
+let nextId = 900;
+const addLink = (
+  game: Game, from: string, to: string, team: Team, state: Tentacle['state'], length = 8,
+): Tentacle => {
+  const item: Tentacle = {
+    id: (nextId += 1), from, to, team, length, requiredLength: 10,
+    state, sendTimer: 0, cutProgress: 0, clashTimer: 0, pulse: 0,
+  };
+  game.tentacles.push(item);
+  return item;
+};
+
+// 手搓一组对撞：绕开物理结算，专门验证 AI 什么时候该松口。
+const makeClash = (game: Game, enemyId: string, playerId: string): Tentacle => {
+  const enemyLine = addLink(game, enemyId, playerId, 'enemy', 'clashing', 5);
+  const playerLine = addLink(game, playerId, enemyId, 'friendly', 'clashing', 5);
+  enemyLine.clashWith = playerLine.id;
+  playerLine.clashWith = enemyLine.id;
+  enemyLine.clashAnchor = 0.5;
+  playerLine.clashAnchor = 0.5;
+  return enemyLine;
 };
 
 describe('对撞', () => {
@@ -56,43 +83,64 @@ describe('对撞', () => {
     expect(enemy.state).toBe('clashing');
   });
 
-  it('攻击型对撞时顶着不撤，能量见底才松口', () => {
+  it('能量高出一大截时直接顶穿对面，不再无限拉锯', () => {
     const game = new Game(level([
       { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 140 },
       { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 42, personality: 'aggressive' },
-    ]));
-    const a = game.nodeById('a')!;
+    ]), { ai: false });
     launch(game, 'c', 'a');
     settle(game, 3);
     game.connect('a', 'c');
-    const enemy = game.tentacles[0];
-    settle(game, 4);
-    // 友方能量远高于敌方，攻击型仍然顶住，没有被吓退。
-    expect(enemy.state).toBe('clashing');
-    expect(game.nodeById('c')!.strength).toBeGreaterThan(4);
+    settle(game, 8);
+    const mine = game.tentacles.find(link => link.from === 'a' && link.to === 'c');
+    // 三倍能量差：友方应该打穿，而不是两边互相缩来缩去。
+    expect(mine?.state).toBe('connected');
+    expect(game.tentacles.some(link => link.from === 'c' && link.to === 'a' && link.state === 'clashing')).toBe(false);
+  });
 
-    // 能量耗到见底后才放弃这一条。
-    game.nodeById('c')!.strength = 3;
-    for (let i = 0; i < 120; i += 1) game.update(1 / 60);
-    expect(enemy.state).not.toBe('clashing');
+  it('势均力敌时长时间对峙，谁也顶不穿', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 100 },
+      { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 96 },
+    ]), { ai: false });
+    launch(game, 'c', 'a');
+    settle(game, 3);
+    game.connect('a', 'c');
+    settle(game, 8);
+    const mine = game.tentacles.find(link => link.from === 'a' && link.to === 'c');
+    const theirs = game.tentacles.find(link => link.from === 'c' && link.to === 'a');
+    expect(mine?.state).toBe('clashing');
+    expect(theirs?.state).toBe('clashing');
+  });
+
+  it('攻击型顶着不撤：对面三倍能量也不松口，能量见底才收线', () => {
+    const game = new Game({
+      ...level([
+        { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 140 },
+        { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 40, personality: 'aggressive' },
+      ]),
+      id: 'stage-01',
+    });
+    const enemy = makeClash(game, 'c', 'a');
+    think(game, 'c');
+    expect(enemy.state).toBe('clashing');
+
+    game.nodeById('c')!.strength = 2;
+    think(game, 'c');
+    expect(enemy.state).toBe('retracting');
   });
 
   it('投机型明显打不过就收手，把能量留给菌核', () => {
     const game = new Game({
       ...level([
         { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 140 },
-        { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 30, personality: 'opportunist' },
+        { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 56, personality: 'opportunist' },
       ]),
       id: 'stage-01',
     });
-    launch(game, 'c', 'a');
-    settle(game, 3);
-    game.connect('a', 'c');
-    settle(game, 2);
-    const enemy = game.tentacles.find(link => link.from === 'c' && link.to === 'a')!;
-    expect(enemy.state).toBe('clashing');
-    (game as unknown as { thinkEnemy: (node: unknown) => void }).thinkEnemy(game.nodeById('c'));
-    // 对方能量是自己四倍多：投机型不再对耗，直接撤退保存能量。
+    const enemy = makeClash(game, 'c', 'a');
+    think(game, 'c');
+    // 对面 2.5 倍：投机型不再对耗，直接撤退保存能量。
     expect(enemy.state).toBe('retracting');
     expect(game.nodeById('c')!.strength).toBeGreaterThan(0);
   });
@@ -102,18 +150,15 @@ describe('对撞', () => {
       const game = new Game({
         ...level([
           { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 140 },
-          { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 45, personality },
+          { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 56, personality },
         ]),
         id: 'stage-01',
       });
-      launch(game, 'c', 'a');
-      settle(game, 2);
-      game.connect('a', 'c');
-      settle(game, 2);
-      (game as unknown as { thinkEnemy: (node: unknown) => void }).thinkEnemy(game.nodeById('c'));
-      return game.tentacles.find(link => link.from === 'c' && link.to === 'a')?.state;
+      const enemy = makeClash(game, 'c', 'a');
+      think(game, 'c');
+      return enemy.state;
     };
-    // 记仇型把正在打自己的菌球记成仇人，所以对撞时更敢顶；投机型见风使舵。
+    // 同样的 2.5 倍劣势：记仇型照顶，投机型见风使舵。
     expect(play('vengeful')).toBe('clashing');
     expect(play('opportunist')).toBe('retracting');
   });
@@ -128,18 +173,11 @@ describe('对撞', () => {
       // 教学关不跑自动 AI，这里手动调 thinkEnemy，结果可复现。
       id: 'stage-01',
     });
-    launch(game, 'c', 'a');
-    launch(game, 'c', 'd');
-    settle(game, 3);
-    const ally = game.tentacles.find(link => link.to === 'd')!;
-    expect(ally.state).toBe('connected');
-    game.connect('a', 'c');
-    settle(game, 2);
-    const enemy = game.tentacles.find(link => link.from === 'c' && link.to === 'a')!;
-    expect(enemy.state).toBe('clashing');
+    const ally = addLink(game, 'c', 'd', 'enemy', 'connected', 9);
+    const enemy = makeClash(game, 'c', 'a');
 
     game.nodeById('c')!.strength = 2;
-    (game as unknown as { thinkEnemy: (node: unknown) => void }).thinkEnemy(game.nodeById('c'));
+    think(game, 'c');
     expect(enemy.state).toBe('retracting');
     // 以前这里会触发全面撤退，连增援线一起收回去；现在只丢被切的那条。
     expect(ally.state).toBe('connected');

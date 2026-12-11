@@ -8,10 +8,14 @@ import { tentaclePoint } from './tentacle-path';
 /** 划线判定半径：大致等于菌丝在屏幕上的描边半径，只有真擦到才算切中。 */
 const CUT_REACH = 0.0135;
 
-/** 对撞推进的节拍：每 0.42 秒结算一次「谁把谁顶回去」。 */
+/** 对撞推进的节拍：每 0.42 秒结算一次摩擦与胜负。 */
 const CLASH_TICK = 0.42;
 /** 每一拍双方各付出的一点对撞消耗：僵持不是免费的，能量见底才会松口。 */
 const CLASH_FRICTION = 1.25;
+/** 接触点每秒最多移动的比例：逐帧推进，画面才是连续顶着走。 */
+const CLASH_SPEED = 0.55;
+/** 能量高出一大截就直接顶穿对面，免得对撞变成无限拉锯。 */
+const BREAK_RATIO = 1.45;
 /** 同阵营直连的产能加成：比各自单独时快约 10%。 */
 const LINK_BONUS = 0.9;
 
@@ -66,11 +70,11 @@ const PERSONAS: Personality[] = ['aggressive', 'guardian', 'opportunist', 'venge
  * 记仇型会把正在打自己的菌球记成仇人，对上仇人时门槛再砍到 45%，所以最敢顶。
  */
 const CLASH_STYLE: Record<Personality, { hold: number; nerve: number }> = {
-  // 攻击型 nerve 为 0：只看能量底线，不按强弱比服软。
+  // nerve = 对面要强出多少倍才肯认输；0 表示只看能量底线，不按强弱服软。
   aggressive: { hold: 3, nerve: 0 },
-  guardian: { hold: 12, nerve: 0.9 },
-  opportunist: { hold: 8, nerve: 1 },
-  vengeful: { hold: 5, nerve: 0.55 },
+  guardian: { hold: 12, nerve: 1.6 },
+  opportunist: { hold: 8, nerve: 2 },
+  vengeful: { hold: 5, nerve: 2.8 },
 };
 
 /**
@@ -731,25 +735,51 @@ export class Game {
           this.moveTentacleLength(opponent, otherSource, (1 - meeting) * reqB);
         }
         let contact = tentacle.clashAnchor ?? 0.5;
+        // 接触点逐帧朝「能量比」移动：画面是连续顶着走，而不是每 0.42 秒跳一格。
+        {
+          const power = source.strength + 1;
+          const rival = otherSource.strength + 1;
+          const wanted = Math.max(0.02, Math.min(0.98, power / (power + rival)));
+          const step = CLASH_SPEED * delta;
+          const next = contact + Math.max(-step, Math.min(step, wanted - contact));
+          if (Math.abs(next - contact) > 0.0001) {
+            // 往前顶要付能量，往后缩会退能量：付不起就停在原地，不会凭空推进。
+            this.moveTentacleLength(tentacle, source, next * reqA);
+            // 以实际顶到的位置为准，付不起时两条菌丝之间也不会裂开一道缝。
+            const reached = tentacle.length / reqA;
+            this.moveTentacleLength(opponent, otherSource, (1 - reached) * reqB);
+            contact = reached;
+            tentacle.clashAnchor = contact;
+          }
+        }
         tentacle.clashTimer += delta;
         while (tentacle.clashTimer >= CLASH_TICK) {
           tentacle.clashTimer -= CLASH_TICK;
           // 对撞本身要耗能量，双方都在为僵持付出代价。
           source.strength = Math.max(0, source.strength - CLASH_FRICTION);
           otherSource.strength = Math.max(0, otherSource.strength - CLASH_FRICTION);
-          const power = source.strength + 1;
-          const rival = otherSource.strength + 1;
-          const target = Math.max(0.02, Math.min(0.98, power / (power + rival)));
-          const step = 0.55 * CLASH_TICK;
-          const next = contact + Math.max(-step, Math.min(step, target - contact));
-          // 往前顶要付能量，往后缩会退能量：付不起就停在原地，不会凭空推进。
-          const paidA = this.moveTentacleLength(tentacle, source, next * reqA);
-          const paidB = this.moveTentacleLength(opponent, otherSource, (1 - next) * reqB);
-          if (!paidA && !paidB) break;
-          contact = Math.max(0, Math.min(1, tentacle.length / reqA));
-          tentacle.clashAnchor = contact;
           source.pulse = 0.55;
           otherSource.pulse = 0.55;
+          // 一边倒：能量高出一大截的一方直接把对面顶穿，不必一点点磨到底。
+          // 顶穿要自己付清剩下的那段路，所以“能赢”和“还有余粮”是同一件事。
+          const lead = (source.strength + 1) / (otherSource.strength + 1);
+          const winner = lead >= BREAK_RATIO ? tentacle : lead * BREAK_RATIO <= 1 ? opponent : null;
+          if (winner) {
+            const winnerSource = winner === tentacle ? source : otherSource;
+            const need = Math.max(0, winner.requiredLength - winner.length);
+            if (winnerSource.strength >= need) {
+              winnerSource.strength -= need;
+              winner.length = winner.requiredLength;
+              const loser = winner === tentacle ? opponent : tentacle;
+              this.settleClash(tentacle);
+              this.settleClash(opponent);
+              this.retractTentacle(loser);
+              winner.state = 'connected';
+              winner.sendTimer = 0.5;
+              winner.pulse = 1;
+              break;
+            }
+          }
           if (tentacle.length <= 0.01 || opponent.length <= 0.01) {
             // 一侧被顶到根部：它收线（长度已按比例退成能量），另一侧继续往前长。
             const loser = tentacle.length <= 0.01 ? tentacle : opponent;
@@ -762,7 +792,7 @@ export class Game {
           }
           if (tentacle.length >= reqA - 0.3 && opponent.length >= reqB - 0.3) {
             // 双方都顶到对方菌球：能量高的一侧直接接上，另一侧退回去。
-            const winner = power >= rival ? tentacle : opponent;
+            const winner = source.strength >= otherSource.strength ? tentacle : opponent;
             const loser = winner === tentacle ? opponent : tentacle;
             const winnerSource = winner === tentacle ? source : otherSource;
             this.settleClash(tentacle);
@@ -1191,13 +1221,14 @@ export class Game {
       const rival = this.tentacles.find(link => link.id === clash.clashWith);
       const rivalSource = rival && this.nodeById(rival.from);
       const rivalStrength = rivalSource?.strength ?? 0;
-      // 记仇型对上仇人时门槛更低，也就是更愿意死磕。
+      // 记仇型对上仇人时更敢拼，也就是要对面强出更多才肯撤。
       const hated = Boolean(rivalSource && source.grudge === rivalSource.id);
-      const nerve = hated ? style.nerve * 0.45 : style.nerve;
-      const hopeless = rivalStrength > 0 && source.strength + 8 < rivalStrength * nerve;
+      const nerve = hated ? style.nerve * 1.6 : style.nerve;
+      // 只有“明显打不过”才收线：能量比对面多、或只是略逊，都该继续顶。
+      const hopeless = style.nerve > 0 && nerve > 0
+        && rivalStrength > 0 && rivalStrength > source.strength * nerve;
       // 能量见底，或明显打不过：只丢这一条，能量收回去守家。
-      if (source.strength <= style.hold
-        || (style.nerve > 0 && hopeless && source.strength < 55)) {
+      if (source.strength <= style.hold || hopeless) {
         this.cutTentacle(clash.id, 0.6, 'ai');
         return;
       }
