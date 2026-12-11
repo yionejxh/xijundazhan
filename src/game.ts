@@ -1285,8 +1285,13 @@ export class Game {
         return;
       }
       // 困难档：两边都还有存粮却顶了 10 秒还没结果，说明僵住了。
-      // 高手不会在一条线上干耗——收线换个目标，逼玩家跟着跑。
+      // 但要看值不值得撤——打的是核心、或者对方只剩这一只，僵持也得顶住；
+      // 普通目标才收线换地方，不在一棵树上吊死。
+      const clashTarget = this.nodeById(clash.to);
+      const critical = Boolean(clashTarget?.core)
+        || this.nodes.filter(node => node.team === clashTarget?.team).length <= 1;
       const stalemate = this.veteran
+        && !critical
         && clash.clashBeganAt !== undefined
         && this.elapsed - clash.clashBeganAt > 10
         && source.strength > 55;
@@ -1336,10 +1341,14 @@ export class Game {
           + pressure + warChest;
         if (feedsBlob) score += 12;
         if (this.veteran) {
-          // 专挑刚被抽干、还没补回来的那只：这是玩家最容易露出的破绽。
-          if (target.team === 'friendly' && target.strength < 28) score += 13;
-          // 同一个目标已经有两支在打，就分一支去别处，让玩家两头救不过来。
-          if (support >= 2) score -= 8;
+          // 空窗也要看清楚：目标快空了、身边没有援军、自己又够得着，
+          // 才是真破绽；有援军连着它就是钓鱼，不扑。
+          if (target.team === 'friendly' && target.strength < 28 && support === 0 && distance < 0.5) {
+            score += 13;
+          }
+          // 分兵要看啃得动啃不动：已经压住的才分一支去别处扩大战线，
+          // 还在硬啃的反而要加人，别把兵力摊薄。
+          if (support >= 2) score += target.strength < 45 ? -8 : 5;
         }
         // 明显啃不动的目标别硬上，但门槛不能太高——否则 AI 会一路缩着不打。
         if (target.team !== 'neutral' && target.strength > source.strength * 1.9 && support === 0) score -= 5;
