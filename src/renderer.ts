@@ -30,6 +30,10 @@ export class Renderer {
   gestureStart: Point | null = null;
   gestureMode: 'connect' | 'cut' | null = null;
   gesturePath: Point[] = [];
+  /** 切割已经离开起点：起点那个「取消圈」可以露面了。 */
+  gestureArmed = false;
+  /** 指针正停在取消圈里：松手就不切。 */
+  gestureCancel = false;
   /** 划线预览：已经确认会被切断的菌丝 id，以及已经检查到路径的哪一段。 */
   private previewHits = new Set<number>();
   private previewChecked = 0;
@@ -129,6 +133,7 @@ export class Renderer {
     if (this.gestureMode === 'cut' && this.gesturePath.length > 1) this.drawCutPreview(game, time);
     for (const tentacle of game.tentacles) this.drawTentacle(game, tentacle, time);
     if (this.gestureMode && this.dragPoint) this.drawDragLine(game, time);
+    if (this.gestureMode === 'cut' && this.gestureArmed) this.drawCutCancel();
     for (const unit of game.units) this.drawUnit(unit, game);
     for (const node of game.nodes) this.drawCell(node, game, time);
     this.drawComboBanner(game.comboBanner, game.comboTimer, '#ffe89a', 'rgba(255, 226, 130, 0.7)', 0.1);
@@ -880,7 +885,8 @@ export class Renderer {
       ctx.lineTo(endX, endY);
     }
     ctx.strokeStyle = this.gestureMode === 'cut' ? '#fff19b' : '#d6ffb7';
-    ctx.globalAlpha = 0.9;
+    // 停在取消圈里时把预览压暗：这一刀松手就作废。
+    ctx.globalAlpha = this.gestureCancel ? 0.28 : 0.9;
     ctx.shadowColor = this.gestureMode === 'cut' ? '#fff5bd' : '#94ffad';
     ctx.shadowBlur = this.scale * 0.025;
     ctx.lineWidth = this.gestureMode === 'cut' ? this.scale * 0.009 : this.scale * 0.006;
@@ -892,6 +898,49 @@ export class Renderer {
     ctx.arc(endX, endY, this.scale * 0.012, 0, Math.PI * 2);
     ctx.fillStyle = this.gestureMode === 'cut' ? '#fff5bd99' : '#bcffab88';
     ctx.fill();
+    ctx.restore();
+  }
+
+  // 切割取消圈：起手的位置留一个「×」，划出去以后拖回来松手就作废。
+  private drawCutCancel(): void {
+    const ctx = this.context;
+    const start = this.gestureStart;
+    if (!start) return;
+    const x = start.x * this.cssWidth;
+    const y = start.y * this.cssHeight;
+    const radius = this.scale * 0.055;
+    const active = this.gestureCancel;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = active ? 'rgba(255, 96, 96, 0.55)' : 'rgba(10, 18, 26, 0.42)';
+    ctx.fill();
+    ctx.strokeStyle = active ? '#ffd9d9' : 'rgba(255, 255, 255, 0.5)';
+    ctx.lineWidth = this.scale * (active ? 0.005 : 0.003);
+    ctx.setLineDash([this.scale * 0.012, this.scale * 0.009]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 中间的叉：一眼能看出这是「取消」。
+    const arm = radius * 0.34;
+    ctx.beginPath();
+    ctx.moveTo(x - arm, y - arm);
+    ctx.lineTo(x + arm, y + arm);
+    ctx.moveTo(x + arm, y - arm);
+    ctx.lineTo(x - arm, y + arm);
+    ctx.strokeStyle = active ? '#ffffff' : 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = this.scale * 0.006;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    if (active) {
+      const fontSize = Math.max(12, this.scale * 0.024);
+      ctx.font = `700 ${fontSize}px "Microsoft YaHei", Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#ffe6e6';
+      ctx.shadowColor = '#000000aa';
+      ctx.shadowBlur = this.scale * 0.012;
+      ctx.fillText('松手取消', x, y - radius - this.scale * 0.018);
+    }
     ctx.restore();
   }
 }

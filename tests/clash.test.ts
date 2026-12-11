@@ -83,7 +83,7 @@ describe('对撞', () => {
     expect(enemy.state).toBe('clashing');
   });
 
-  it('能量高出一大截时直接顶穿对面，不再无限拉锯', () => {
+  it('能量高出一大截时靠磨把对面顶穿，不会僵在原地', () => {
     const game = new Game(level([
       { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 140 },
       { id: 'c', x: 0.7, y: 0.5, team: 'enemy', strength: 42, personality: 'aggressive' },
@@ -91,9 +91,9 @@ describe('对撞', () => {
     launch(game, 'c', 'a');
     settle(game, 3);
     game.connect('a', 'c');
-    settle(game, 8);
+    settle(game, 18);
     const mine = game.tentacles.find(link => link.from === 'a' && link.to === 'c');
-    // 三倍能量差：友方应该打穿，而不是两边互相缩来缩去。
+    // 三倍能量差：友方应该把对面磨穿，而不是两边互相缩来缩去。
     expect(mine?.state).toBe('connected');
     expect(game.tentacles.some(link => link.from === 'c' && link.to === 'a' && link.state === 'clashing')).toBe(false);
   });

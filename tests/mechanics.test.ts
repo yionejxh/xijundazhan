@@ -129,7 +129,7 @@ describe('敌方 AI 独立思维', () => {
     expect(enemyLinks.length).toBeGreaterThan(0);
   });
 
-  it('能量悬殊时直接顶穿对面，不会没完没了地拉锯', () => {
+  it('能量悬殊时会把对面磨穿，不会没完没了地拉锯', () => {
     const game = new Game({
       ...level,
       id: 'stage-02',
@@ -150,9 +150,9 @@ describe('敌方 AI 独立思维', () => {
     const enemyLink = game.tentacles.find(link => link.id === 900)!;
     expect(enemyLink.state).toBe('clashing');
 
-    // 160 对 20：友方应该打穿接上，而不是僵在原地互相缩。
+    // 160 对 20：友方应该把对面磨穿接上，而不是僵在原地互相缩。
     let connected = false;
-    for (let step = 0; step < 300; step += 1) {
+    for (let step = 0; step < 900; step += 1) {
       game.update(1 / 60);
       if (playerLink.state === 'connected') connected = true;
     }

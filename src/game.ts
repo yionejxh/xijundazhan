@@ -14,8 +14,6 @@ const CLASH_TICK = 0.42;
 const CLASH_FRICTION = 1.25;
 /** 接触点每秒最多移动的比例：逐帧推进，画面才是连续顶着走。 */
 const CLASH_SPEED = 0.55;
-/** 能量高出一大截就直接顶穿对面，免得对撞变成无限拉锯。 */
-const BREAK_RATIO = 1.45;
 /** 同阵营直连的产能加成：比各自单独时快约 10%。 */
 const LINK_BONUS = 0.9;
 
@@ -737,9 +735,12 @@ export class Game {
         let contact = tentacle.clashAnchor ?? 0.5;
         // 接触点逐帧朝「能量比」移动：画面是连续顶着走，而不是每 0.42 秒跳一格。
         {
-          const power = source.strength + 1;
-          const rival = otherSource.strength + 1;
-          const wanted = Math.max(0.02, Math.min(0.98, power / (power + rival)));
+          // 不留 +1 的底：对面能量归零时接触点要能真的推到根部，
+          // 否则比例永远差一点、两条菌丝会在 98% 的地方僵住。
+          const power = Math.max(0.001, source.strength);
+          const rival = Math.max(0.001, otherSource.strength);
+          // 上限放到 1：能量压到底时接触点要能推到对方根部，否则会永远卡在 98% 的僵局。
+          const wanted = Math.max(0, Math.min(1, power / (power + rival)));
           const step = CLASH_SPEED * delta;
           const next = contact + Math.max(-step, Math.min(step, wanted - contact));
           if (Math.abs(next - contact) > 0.0001) {
@@ -755,30 +756,21 @@ export class Game {
         tentacle.clashTimer += delta;
         while (tentacle.clashTimer >= CLASH_TICK) {
           tentacle.clashTimer -= CLASH_TICK;
-          // 对撞本身要耗能量，双方都在为僵持付出代价。
-          source.strength = Math.max(0, source.strength - CLASH_FRICTION);
-          otherSource.strength = Math.max(0, otherSource.strength - CLASH_FRICTION);
+          // 对撞本身要耗能量：差距不大时两边一样疼，差距拉开后劣势方掉得更快（最多 1.6 倍），
+          // 这样强的一方是靠“磨”把对面磨穿的，不会出现瞬间接上的判定。
+          const ratio = Math.max(0.001, source.strength) / Math.max(0.001, otherSource.strength);
+          const bias = ratio >= 1.2 ? Math.min(1.6, ratio) : ratio <= 1 / 1.2 ? Math.max(0.625, ratio) : 1;
+          source.strength = Math.max(0, source.strength - CLASH_FRICTION / bias);
+          otherSource.strength = Math.max(0, otherSource.strength - CLASH_FRICTION * bias);
           source.pulse = 0.55;
           otherSource.pulse = 0.55;
-          // 一边倒：能量高出一大截的一方直接把对面顶穿，不必一点点磨到底。
-          // 顶穿要自己付清剩下的那段路，所以“能赢”和“还有余粮”是同一件事。
-          const lead = (source.strength + 1) / (otherSource.strength + 1);
-          const winner = lead >= BREAK_RATIO ? tentacle : lead * BREAK_RATIO <= 1 ? opponent : null;
-          if (winner) {
-            const winnerSource = winner === tentacle ? source : otherSource;
-            const need = Math.max(0, winner.requiredLength - winner.length);
-            if (winnerSource.strength >= need) {
-              winnerSource.strength -= need;
-              winner.length = winner.requiredLength;
-              const loser = winner === tentacle ? opponent : tentacle;
-              this.settleClash(tentacle);
-              this.settleClash(opponent);
-              this.retractTentacle(loser);
-              winner.state = 'connected';
-              winner.sendTimer = 0.5;
-              winner.pulse = 1;
-              break;
-            }
+          // 两边都耗干了：这条对撞没有赢家，各自收线，等攒够能量再来。
+          if (source.strength <= 0.01 && otherSource.strength <= 0.01) {
+            this.settleClash(tentacle);
+            this.settleClash(opponent);
+            this.retractTentacle(tentacle);
+            this.retractTentacle(opponent);
+            break;
           }
           if (tentacle.length <= 0.01 || opponent.length <= 0.01) {
             // 一侧被顶到根部：它收线（长度已按比例退成能量），另一侧继续往前长。

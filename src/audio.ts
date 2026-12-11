@@ -144,6 +144,9 @@ export class AudioManager {
   private musicEcho?: DelayNode;
   private musicFeedback?: GainNode;
   private musicWet?: GainNode;
+  /** 所有声音先过这个总线，再经限幅器出声：手机外放才推得响而不破音。 */
+  private master?: GainNode;
+  private limiter?: DynamicsCompressorNode;
   private noiseBuffer?: AudioBuffer;
   private musicStep = 0;
   private sectionStep = 0;
@@ -154,6 +157,7 @@ export class AudioManager {
   unlock(): void {
     if (!this.enabled && !this.musicEnabled) return;
     if (!this.context) this.context = new AudioContext();
+    this.output();
     if (this.context.state === 'suspended') {
       void this.context.resume().then(() => this.startMusic()).catch(() => undefined);
     } else {
@@ -188,7 +192,7 @@ export class AudioManager {
     this.volume = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
     if (this.musicBus && this.context) {
       this.musicBus.gain.setTargetAtTime(
-        Math.max(0.0001, 0.46 * this.volume), this.context.currentTime, 0.06,
+        Math.max(0.0001, 0.62 * this.volume), this.context.currentTime, 0.06,
       );
     }
   }
@@ -247,10 +251,10 @@ export class AudioManager {
 
     const bus = context.createGain();
     bus.gain.setValueAtTime(0.0001, now);
-    // 手机外放普遍偏小：音乐总线抬到 0.46，音效按同一比例放大，
+    // 手机外放普遍偏小：音乐总线抬到 0.62，音效按同一比例放大，
     // 让「音量 100%」在手机外放上也能听清，同时保留 0% 的静音档。
-    bus.gain.exponentialRampToValueAtTime(Math.max(0.0001, 0.46 * this.volume), now + 1.6);
-    bus.connect(context.destination);
+    bus.gain.exponentialRampToValueAtTime(Math.max(0.0001, 0.62 * this.volume), now + 1.6);
+    bus.connect(this.output());
     this.musicBus = bus;
 
     // 短延迟轻混响：保持轻快通透，不做幽深空间。
@@ -510,15 +514,37 @@ export class AudioManager {
     oscillator.type = type;
     oscillator.frequency.setValueAtTime(frequency, start);
     oscillator.frequency.exponentialRampToValueAtTime(Math.max(40, frequency + slide), start + duration);
-    // 音效整体再抬一档：原来满音量只有 0.045，手机外放几乎听不见。
-    const level = Math.min(0.9, Math.max(0.0001, volume * this.volume * 1.8));
+    // 音效整体再抬一档：满音量推到 1.2，后面有限幅器兜底，不会破音。
+    const level = Math.min(1.2, Math.max(0.0001, volume * this.volume * 2.4));
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.exponentialRampToValueAtTime(level, start + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    oscillator.connect(gain).connect(this.context.destination);
+    oscillator.connect(gain).connect(this.output());
     this.track(oscillator);
     oscillator.start(start);
     oscillator.stop(start + duration + 0.02);
+  }
+
+  /** 统一出口：主增益 + 限幅器。手机外放推到满也不至于削顶失真。 */
+  private output(): GainNode {
+    const context = this.context;
+    if (!context) throw new Error('audio context missing');
+    if (!this.master) {
+      const master = context.createGain();
+      master.gain.value = 1.15;
+      const limiter = context.createDynamicsCompressor();
+      // 只削掉超过 0dB 附近的尖峰，平时不压缩，否则整体反而更小声。
+      limiter.threshold.value = -1.5;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.12;
+      master.connect(limiter);
+      limiter.connect(context.destination);
+      this.master = master;
+      this.limiter = limiter;
+    }
+    return this.master;
   }
 
   private track(node: AudioScheduledSourceNode): void {

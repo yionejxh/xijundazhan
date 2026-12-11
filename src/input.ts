@@ -15,6 +15,9 @@ export class Input {
   private hoverTargetId: string | null = null;
   // 双击己方菌球触发能量爆发：记住上一次点在哪个菌球、什么时候。
   private lastTap: { id: string; at: number } | null = null;
+  // 切割的“后悔药”：离开起点后回到起点圈里松手 = 取消这一刀。
+  private cutArmed = false;
+  private cutCancel = false;
   onEscape?: () => void;
 
   // 命中判定在像素空间做，避免宽高比把判定区拉成椭圆。
@@ -61,11 +64,20 @@ export class Input {
     this.gesture = gesture;
     this.lastPoint = point;
     this.lastInside = point;
+    this.cutArmed = false;
+    this.cutCancel = false;
     this.renderer.gestureMode = gesture;
     this.renderer.gestureStart = point;
     this.renderer.gesturePath = gesture === 'cut' ? this.cutPath : [];
+    this.renderer.gestureArmed = false;
+    this.renderer.gestureCancel = false;
     this.renderer.dragPoint = point;
     this.canvas.setPointerCapture(event.pointerId);
+  }
+
+  /** 取消区半径（像素）：和画布上画出来的那个圈保持一致。 */
+  private cancelRadius(): number {
+    return Math.min(this.renderer.width, this.renderer.height) * 0.055;
   }
 
   private onPointerDown = (event: PointerEvent): void => {
@@ -137,6 +149,18 @@ export class Input {
         && Math.hypot(point.x - this.lastPoint.x, point.y - this.lastPoint.y) > 0.003) {
         this.cutPath.push(point);
       }
+      // 离开起点一段距离后才“上膛”，避免刚起手就被判成取消。
+      const start = this.renderer.gestureStart;
+      if (start) {
+        const width = this.renderer.width;
+        const height = this.renderer.height;
+        const radius = this.cancelRadius();
+        const distance = Math.hypot((point.x - start.x) * width, (point.y - start.y) * height);
+        if (!this.cutArmed && distance > radius * 1.6) this.cutArmed = true;
+        this.cutCancel = this.cutArmed && distance <= radius;
+        this.renderer.gestureArmed = this.cutArmed;
+        this.renderer.gestureCancel = this.cutCancel;
+      }
     } else if (this.gesture === 'connect') {
       // 只记住掠过的菌球，移开指针时不清空，供画布外松手时兜底。
       const hit = this.cellAt(point);
@@ -162,6 +186,12 @@ export class Input {
         this.game.connect(from, this.hoverTargetId);
       }
     } else if (this.gesture === 'cut') {
+      // 拖回起点的圈里松手 = 这一刀不算，什么都不切。
+      if (this.cutCancel) {
+        this.game.onSound?.('retreat');
+        this.finishGesture(event.pointerId);
+        return;
+      }
       if (this.cutPath.length === 0) this.cutPath.push(point);
       else if (Math.hypot(point.x - this.cutPath[this.cutPath.length - 1].x, point.y - this.cutPath[this.cutPath.length - 1].y) > 0.001) {
         this.cutPath.push(point);
@@ -194,9 +224,13 @@ export class Input {
     this.lastInside = null;
     this.hoverTargetId = null;
     this.cutPath = [];
+    this.cutArmed = false;
+    this.cutCancel = false;
     this.renderer.gestureMode = null;
     this.renderer.gestureStart = null;
     this.renderer.gesturePath = [];
+    this.renderer.gestureArmed = false;
+    this.renderer.gestureCancel = false;
     this.renderer.dragPoint = null;
   }
 
@@ -207,6 +241,12 @@ export class Input {
       this.game.reset();
     } else if (event.key === 'Escape') {
       event.preventDefault();
+      // 正在划线切割时，Esc 先撤销这一刀，而不是直接弹出暂停菜单。
+      if (this.gesture === 'cut') {
+        this.game.onSound?.('retreat');
+        this.finishGesture(this.activePointer ?? -1);
+        return;
+      }
       this.onEscape?.();
     }
   };
