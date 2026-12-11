@@ -1419,6 +1419,8 @@ export class Game {
     // 困难档的第一章也留着这一手：处决刀太狠，前期用它会直接把新玩家打退。
     if (this.difficulty === 'standard' && this.campaignChapter <= 1) return false;
     if (this.elapsed < this.aiCutReadyAt) return false;
+    // 自己快见底就不切：这条线切掉就没了，切完守不住家。
+    if (source.strength < 24) return false;
     const team = source.team;
     const finishers = this.tentacles
       .filter(link => link.state === 'connected' && link.team === team)
@@ -1426,18 +1428,32 @@ export class Game {
         const target = this.nodeById(link.to);
         if (!target || target.team === team) return null;
         const need = Math.max(0, target.strength + target.shield) + 1;
-        // 要留一点余量：刚够数就切等于把这条线白送。
+        // 线比目标还长才有得选：够不着就只能继续输送。
         if (link.length < need * 1.15) return null;
-        // 目标越值钱越值得这一刀；顺手补掉残血的也算。
-        const value = 8 + Math.min(18, target.strength * 0.14)
-          + (target.core ? 8 : 0)
-          + (target.strength < 18 ? 6 : 0);
+        // 一刀切下去，这条线就没了。值不值，得算三件事：
+        // 目标本身多重要、现在是不是好时机、切完会不会被反打。
+        let value = 8 + Math.min(18, target.strength * 0.14);
+        if (target.core) value += 10;
+        if (target.strength < 18) value += 6;
+        // 时机：已经被压到很低，这一刀能立刻改写战线。
+        if (target.strength < 30) value += 5;
+        // 风险：对面还有线连着它，切了可能被反打，先忍一手。
+        const guards = this.tentacles
+          .filter(item => item.to === target.id && item.team === target.team && this.isActiveLink(item)).length;
+        value -= guards * 4;
+        // 太肥又不是核心：留着这条线继续抽它，比一刀切掉更划算。
+        if (target.strength > 90 && !target.core) value -= 8;
         return { link, score: value };
       })
       .filter((item): item is { link: Tentacle; score: number } => Boolean(item))
       .sort((a, b) => b.score - a.score);
     const best = finishers[0];
-    if (!best || best.score < 12) return false;
+    // 每个性格对「这一刀值不值」的尺子不一样：
+    // 冲阵型见好就收，保守型要够本才动，捡漏型等残血，记仇型只在打仇人时狠。
+    const threshold = persona === 'aggressive' ? 10
+      : persona === 'guardian' ? 19
+        : persona === 'opportunist' ? 15 : 13;
+    if (!best || best.score < threshold) return false;
     this.cutTentacle(best.link.id, 0.65, 'ai');
     const nerve = persona === 'aggressive' ? 3.5 : persona === 'guardian' ? 5 : 4;
     this.aiCutReadyAt = this.elapsed + nerve;
