@@ -14,6 +14,8 @@ const CLASH_TICK = 0.42;
 const CLASH_FRICTION = 1.25;
 /** 接触点每秒最多移动的比例：逐帧推进，画面才是连续顶着走。 */
 const CLASH_SPEED = 0.55;
+/** 对抗时每条菌丝保留的最小可见比例：再短就点不到、切不着了。 */
+const CLASH_MIN_KEEP = 0.2;
 /** 同阵营直连的产能加成：比各自单独时快约 10%。 */
 const LINK_BONUS = 0.9;
 
@@ -321,14 +323,11 @@ export class Game {
     return match ? Number(match[1]) <= 3 : false;
   }
 
-  /**
-   * 单条菌丝的档位：只看这条线自己的长度（近线短、远线长），每档只差 10%。
-   * 同一菌球伸出的几条线各算各的，不会因为菌球变胖就整片一起加速。
-   */
-  private linkTier(length: number): number {
-    if (length >= 15) return 3;
-    if (length >= 11) return 2;
-    if (length >= 6) return 1;
+  /** 细菌大小的档位（和触手上限同一组阈值），每条菌丝按源菌球的档位各算各的。 */
+  private sizeTier(strength: number): number {
+    if (strength >= 100) return 3;
+    if (strength >= 50) return 2;
+    if (strength >= 10) return 1;
     return 0;
   }
 
@@ -776,7 +775,7 @@ export class Game {
         if (tentacle.clashAnchor === undefined) {
           const shownA = Math.min(1, tentacle.length / reqA);
           const shownB = Math.min(1, opponent.length / reqB);
-          const meeting = Math.max(0, Math.min(1, (shownA + (1 - shownB)) / 2));
+          const meeting = Math.max(CLASH_MIN_KEEP, Math.min(1 - CLASH_MIN_KEEP, (shownA + (1 - shownB)) / 2));
           tentacle.clashAnchor = meeting;
           this.moveTentacleLength(tentacle, source, meeting * reqA);
           this.moveTentacleLength(opponent, otherSource, (1 - meeting) * reqB);
@@ -808,7 +807,7 @@ export class Game {
           // 对撞本身要耗能量：差距不大时两边一样疼，差距拉开后劣势方掉得更快（最多 2 倍），
           // 这样强的一方是靠“磨”把对面磨穿的，不会出现瞬间接上的判定。
           const ratio = Math.max(0.001, source.strength) / Math.max(0.001, otherSource.strength);
-          const cap = this.veteran ? 2 : 1.6;
+          const cap = 1.6;
           const bias = ratio >= 1.2 ? Math.min(cap, ratio) : ratio <= 1 / 1.2 ? Math.max(1 / cap, ratio) : 1;
           source.strength = Math.max(0, source.strength - CLASH_FRICTION / bias);
           otherSource.strength = Math.max(0, otherSource.strength - CLASH_FRICTION * bias);
@@ -851,15 +850,21 @@ export class Game {
             break;
           }
         }
-        tentacle.displayFraction = Math.max(0.02, Math.min(0.98, tentacle.length / reqA));
-        opponent.displayFraction = Math.max(0.02, Math.min(0.98, opponent.length / reqB));
+        // 对抗时每条菌丝至少留 20% 可见段：线缩到看不见就没法切了。
+        // 两条加起来不超过 1，避免缩到根部时在中间叠成一团。
+        let showA = tentacle.length / reqA;
+        let showB = opponent.length / reqB;
+        if (showA < CLASH_MIN_KEEP) { showA = CLASH_MIN_KEEP; showB = Math.min(showB, 1 - CLASH_MIN_KEEP); }
+        if (showB < CLASH_MIN_KEEP) { showB = CLASH_MIN_KEEP; showA = Math.min(showA, 1 - CLASH_MIN_KEEP); }
+        tentacle.displayFraction = Math.max(0.02, Math.min(0.98, showA));
+        opponent.displayFraction = Math.max(0.02, Math.min(0.98, showB));
         continue;
       }
       if (tentacle.state !== 'connected') continue;
       tentacle.sendTimer += delta;
-      // 输出频率只看这条菌丝自己的长度档位，和源菌球存了多少能量无关：
-      // 一个菌球伸出的几条线各跑各的节奏，不会因为存粮多就整片一起变快。
-      const rate = 1.5 * (1 + 0.1 * this.linkTier(tentacle.requiredLength))
+      // 档位由源菌球的大小决定（<10 / 10-49 / 50-99 / 100+），每档只快 10%；
+      // 但频率是每条菌丝各自计时的，几条线不会共用同一个节拍。
+      const rate = 1.5 * (1 + 0.1 * this.sizeTier(source.strength))
         * ((source.burst ?? 0) > 0 ? BURST_OUTPUT : 1)
         * (source.team === 'friendly' ? 1 : this.ease.output);
       // 输出强度跟着存粮走：只剩几格时只肯慢慢送，攒起来才会全速输出。

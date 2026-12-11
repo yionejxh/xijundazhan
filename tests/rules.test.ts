@@ -232,22 +232,38 @@ describe('AI 边界与单条菌丝的输出频率', () => {
     expect(mine.state).toBe('cutting');
   });
 
-  it('输出频率按单条菌丝的长度分档，和菌球存粮无关', () => {
-    // 同一个菌球、同样的存粮，只改这条线的长度：远线投入多、档位高，送得更快。
-    const deliver = (length: number): number => {
-      const game = new Game(level([
-        { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 300 },
-        { id: 'b', x: 0.85, y: 0.5, team: 'friendly', strength: 10 },
-        { id: 'e', x: 0.95, y: 0.08, team: 'enemy', strength: 200 },
-      ]), { ai: false });
-      const target = game.nodeById('b')!;
-      target.capacity = 9999;
-      const t = link(game, 'a', 'b', 'friendly', length);
-      t.requiredLength = length;
-      const before = target.strength;
-      run(game, 3);
-      return target.strength - before;
-    };
-    expect(deliver(18)).toBeGreaterThan(deliver(4));
+  it('输出档位只看细菌大小，和菌丝连了多远无关', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 300 },
+      { id: 'e', x: 0.9, y: 0.5, team: 'enemy', strength: 60 },
+    ]), { ai: false });
+    const tier = (value: number): number =>
+      (game as unknown as { sizeTier(v: number): number }).sizeTier(value);
+    expect(tier(5)).toBe(0);
+    expect(tier(20)).toBe(1);
+    expect(tier(60)).toBe(2);
+    expect(tier(120)).toBe(3);
+    // 同一只菌球连近处和远处，频率由菌球决定，两条线走同一个档位。
+    const near = link(game, 'a', 'e', 'friendly', 6);
+    near.requiredLength = 6;
+    const far = link(game, 'a', 'e', 'friendly', 6);
+    far.requiredLength = 24;
+    expect(tier(game.nodeById('a')!.strength)).toBe(3);
+  });
+
+  it('对撞时两条菌丝都保留至少 20% 的可见长度，方便切割', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 400 },
+      { id: 'b', x: 0.8, y: 0.5, team: 'enemy', strength: 24 },
+    ]), { ai: false });
+    const mine = link(game, 'a', 'b', 'friendly', 16);
+    mine.requiredLength = 20;
+    const theirs = link(game, 'b', 'a', 'enemy', 16);
+    theirs.requiredLength = 20;
+    game.update(1 / 60);
+    run(game, 1.5);
+    expect(theirs.displayFraction ?? 1).toBeGreaterThanOrEqual(0.19);
+    expect(mine.displayFraction ?? 1).toBeGreaterThanOrEqual(0.19);
+    expect((theirs.displayFraction ?? 0) + (mine.displayFraction ?? 0)).toBeLessThanOrEqual(1.01);
   });
 });
