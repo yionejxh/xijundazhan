@@ -89,6 +89,38 @@ describe('能量收支', () => {
     expect(theirs.length).toBeLessThan(16);
     expect(after).toBeGreaterThan(before - 6);
   });
+
+  it('满仓又没有出线时，多出来的能量直接丢弃，不会攒着', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.5, team: 'friendly', strength: 200 },
+      { id: 'b', x: 0.8, y: 0.5, team: 'enemy', strength: 30 },
+    ]), { ai: false });
+    const spare = link(game, 'a', 'b', 'friendly', 12);
+    spare.requiredLength = 12;
+    game.cutTentacle(spare.id);
+    run(game, 3);
+    // 容量就是上限：回收的能量在满仓时直接蒸发，也不会有隐藏账本补回来。
+    expect(game.nodeById('a')!.strength).toBeLessThanOrEqual(200);
+    expect((game.nodeById('a') as unknown as { reserve?: number }).reserve).toBeUndefined();
+    run(game, 4);
+    expect(game.nodeById('a')!.strength).toBeLessThanOrEqual(200);
+  });
+
+  it('满仓但有出线时，溢出的能量顺着菌丝送去友军', () => {
+    const game = new Game(level([
+      { id: 'a', x: 0.2, y: 0.4, team: 'friendly', strength: 200 },
+      { id: 'c', x: 0.35, y: 0.8, team: 'friendly', strength: 10 },
+      { id: 'b', x: 0.8, y: 0.5, team: 'enemy', strength: 40 },
+    ]), { ai: false });
+    const outbound = link(game, 'a', 'c', 'friendly', 6);
+    // 关掉常规输送，只看满仓溢出这一路。
+    outbound.sendTimer = -100;
+    const spare = link(game, 'a', 'b', 'friendly', 12);
+    spare.requiredLength = 12;
+    game.cutTentacle(spare.id);
+    run(game, 0.3);
+    expect(game.units.some(unit => unit.routeId === outbound.id)).toBe(true);
+  });
 });
 
 describe('爆发是阵营级的', () => {
@@ -168,7 +200,7 @@ describe('每只菌球的动作互不干扰', () => {
     expect(forward.length).toBe(0);
     // 收回的长度逐帧退成能量，中途不会蒸发；新的那条线本身也存着能量，一并计入。
     const stored = game.nodes.filter(node => node.team === 'friendly')
-      .reduce((sum, node) => sum + node.strength + (node.reserve ?? 0), 0);
+      .reduce((sum, node) => sum + node.strength, 0);
     const inLines = game.tentacles.reduce((sum, item) => sum + item.length, 0);
     expect(stored + inLines).toBeGreaterThanOrEqual(before);
   });

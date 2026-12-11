@@ -369,19 +369,21 @@ export class Game {
   private receiveEnergy(node: GameNode, amount: number): void {
     if (amount <= 0) return;
     const room = Math.max(0, node.capacity - node.strength);
-    const stored = Math.min(room, amount);
-    node.strength += stored;
-    const rest = amount - stored;
+    node.strength += Math.min(room, amount);
+    const rest = amount - Math.min(room, amount);
     if (rest <= 0) return;
-    // 满仓时的溢出：有出线就转给友军，没有出线就先记在菌球账上，
-    // 等腾出空间再补回来。否则触手缩回的能量会在满仓时凭空消失。
-    const routes = this.tentacles.filter(link => link.from === node.id && link.team === node.team && link.state === 'connected');
-    if (routes.length > 0) this.dispatchEnergy(node, rest);
-    else node.reserve = (node.reserve ?? 0) + rest;
+    // 满仓溢出：有能收的菌丝就全部导过去（dispatchEnergy 只挑还有空位的下游），
+    // 没有就当场丢弃。绝不记账——否则满仓的菌球等于一个看不见的仓库，越攒越无敌。
+    this.dispatchEnergy(node, rest);
   }
 
   private dispatchEnergy(node: GameNode, amount: number): void {
-    const routes = this.tentacles.filter(link => link.from === node.id && link.team === node.team && link.state === 'connected');
+    // 只往还有空位的同阵营下游送，避免两边都满时互相弹球、白白刷出一堆能量块。
+    const routes = this.tentacles.filter(link => {
+      if (link.from !== node.id || link.team !== node.team || link.state !== 'connected') return false;
+      const target = this.nodeById(link.to);
+      return Boolean(target && target.strength < target.capacity - 0.001);
+    });
     if (routes.length === 0) return;
     let remaining = amount;
     while (remaining > 0.001) {
@@ -653,12 +655,6 @@ export class Game {
       node.pulse = Math.max(0, node.pulse - delta * 1.6);
       if (node.burst) node.burst = Math.max(0, node.burst - delta);
       this.updateNodeTier(node);
-      // 先把满仓时存下的溢出补回本体，再继续产能结算。
-      if ((node.reserve ?? 0) > 0 && node.strength < node.capacity) {
-        const take = Math.min(node.reserve ?? 0, node.capacity - node.strength);
-        node.strength += take;
-        node.reserve = (node.reserve ?? 0) - take;
-      }
       const neutralCanGrow = node.team === 'neutral'
         && (this.level.mechanic === 'spores' || this.level.mechanic === 'singularity' && node.core);
       if (node.team === 'neutral' && !neutralCanGrow) continue;

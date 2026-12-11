@@ -38,8 +38,6 @@ export interface GameNode extends NodeSeed {
   grudge?: string;
   /** 能量爆发的剩余秒数，>0 时出丝和输送都更快。 */
   burst?: number;
-  /** 满仓时暂时存下的溢出能量，等腾出空间自动补回。 */
-  reserve?: number;
 }
 
 export interface Unit extends Point {
